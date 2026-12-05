@@ -431,7 +431,7 @@ Line-by-line reasoning:
 - **`anyRequest().authenticated()`** — the default-deny posture: everything not explicitly listed above requires a valid JWT.
 - **`addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)`** — inserts our custom filter *before* Spring Security's built-in username/password filter in the chain, ensuring JWT-based authentication is attempted first (and, since this API has no form login, the built-in filter never actually fires — it's just the anchor point Spring's filter-ordering API needs).
 - **`BCryptPasswordEncoder`** — BCrypt is a slow, salted, adaptive hashing algorithm purpose-built for passwords (unlike fast general-purpose hashes like SHA-256, which are *bad* for passwords because they're too fast to brute-force resist). Every password in the `users` table is a BCrypt hash, never plaintext.
-- **CORS configuration** — restricts browser-based cross-origin calls to `http://localhost:8800` (the expected frontend dev origin). `allowCredentials(true)` + explicit origins (not `*`) because you cannot combine wildcard origins with credentialed requests per the CORS spec.
+- **CORS configuration** — restricts browser-based cross-origin calls to the comma-separated `CORS_ALLOWED_ORIGINS` list (defaults to `http://localhost:8800,http://127.0.0.1:8800`). Configure this separately from `WEBSOCKET_ALLOWED_ORIGINS`; `allowCredentials(true)` requires explicit origins rather than `*`.
 
 ---
 
