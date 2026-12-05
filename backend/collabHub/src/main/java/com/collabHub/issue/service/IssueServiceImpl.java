@@ -271,8 +271,12 @@ public class IssueServiceImpl implements IssueService {
         boolean isReporter = issue.getReporter().getId().equals(user.getId());
         boolean isWorkspaceOwner = issue.getProject().getWorkspace().getOwner().getId().equals(user.getId());
 
-        if (!isReporter && !isWorkspaceOwner) {
-            throw new UserAccessDeniedException("Only the issue reporter or workspace owner can delete this issue");
+        if (!isWorkspaceOwner) {
+            requireWorkspaceMember(issue.getProject().getWorkspace().getId(), user.getId());
+            if (!isReporter) {
+                throw new UserAccessDeniedException(
+                        "Only the issue reporter or workspace owner can delete this issue");
+            }
         }
 
         Long projectId = issue.getProject().getId();
@@ -360,6 +364,9 @@ public class IssueServiceImpl implements IssueService {
         }
         if (UserStatus.BANNED.equals(user.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot perform this action.");
+        }
+        if (!UserStatus.ACTIVE.equals(user.getStatus())) {
+            throw new UserAccessDeniedException("Your account is not active");
         }
         return user;
     }

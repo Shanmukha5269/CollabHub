@@ -23,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -50,6 +51,7 @@ public class SprintServiceImpl implements SprintService {
 
         User user = findActiveUser(userEmail);
         Project project = findAccessibleProject(projectId, user);
+        validateSprintDates(dto.getStartDate(), dto.getEndDate());
 
         Sprint sprint = Sprint.builder()
                 .name(dto.getName())
@@ -113,6 +115,11 @@ public class SprintServiceImpl implements SprintService {
         if (SprintStatus.COMPLETED.equals(sprint.getStatus())) {
             throw new IllegalArgumentException("A completed sprint cannot be modified");
         }
+        requireWorkspaceWritable(sprint.getProject());
+
+        LocalDate startDate = dto.getStartDate() != null ? dto.getStartDate() : sprint.getStartDate();
+        LocalDate endDate = dto.getEndDate() != null ? dto.getEndDate() : sprint.getEndDate();
+        validateSprintDates(startDate, endDate);
 
         if (dto.getName() != null) sprint.setName(dto.getName());
         if (dto.getGoal() != null) sprint.setGoal(dto.getGoal());
@@ -138,6 +145,10 @@ public class SprintServiceImpl implements SprintService {
         Sprint sprint = findSprint(sprintId);
 
         requireWorkspaceMember(sprint.getProject().getWorkspace().getId(), user.getId());
+        Project project = projectRepository.findByIdForUpdate(sprint.getProject().getId())
+                .orElseThrow(() -> new ProjectNotFoundException(
+                        "Project not found with ID: " + sprint.getProject().getId()));
+        requireWorkspaceWritable(project);
 
         // Guard 1: Sprint must be in PLANNING state
         if (!SprintStatus.PLANNING.equals(sprint.getStatus())) {
@@ -154,7 +165,7 @@ public class SprintServiceImpl implements SprintService {
         // and makes it impossible to know which sprint the board should show.
         // Jira enforces this same rule.
         boolean alreadyHasActiveSprint = sprintRepository
-                .existsByProjectIdAndStatus(sprint.getProject().getId(), SprintStatus.ACTIVE);
+                .existsByProjectIdAndStatus(project.getId(), SprintStatus.ACTIVE);
 
         if (alreadyHasActiveSprint) {
             throw new IllegalArgumentException(
@@ -183,6 +194,7 @@ public class SprintServiceImpl implements SprintService {
         Sprint sprint = findSprint(sprintId);
 
         requireWorkspaceMember(sprint.getProject().getWorkspace().getId(), user.getId());
+        requireWorkspaceWritable(sprint.getProject());
 
         // Guard: Sprint must be ACTIVE to be completed
         if (!SprintStatus.ACTIVE.equals(sprint.getStatus())) {
@@ -237,6 +249,7 @@ public class SprintServiceImpl implements SprintService {
         Sprint sprint = findSprint(sprintId);
 
         requireWorkspaceMember(sprint.getProject().getWorkspace().getId(), user.getId());
+        requireWorkspaceWritable(sprint.getProject());
 
         if (SprintStatus.COMPLETED.equals(sprint.getStatus())) {
             throw new IllegalArgumentException("Cannot add issues to a completed sprint");
@@ -266,6 +279,7 @@ public class SprintServiceImpl implements SprintService {
         Sprint sprint = findSprint(sprintId);
 
         requireWorkspaceMember(sprint.getProject().getWorkspace().getId(), user.getId());
+        requireWorkspaceWritable(sprint.getProject());
 
         if (SprintStatus.COMPLETED.equals(sprint.getStatus())) {
             throw new IllegalArgumentException("Cannot remove issues from a completed sprint");
@@ -273,6 +287,13 @@ public class SprintServiceImpl implements SprintService {
 
         Issue issue = issueRepository.findById(issueId)
                 .orElseThrow(() -> new IssueNotFoundException("Issue not found with ID: " + issueId));
+
+        if (!issue.getProject().getId().equals(sprint.getProject().getId())) {
+            throw new IllegalArgumentException("Issue does not belong to this project");
+        }
+        if (issue.getSprint() == null || !issue.getSprint().getId().equals(sprintId)) {
+            throw new IllegalArgumentException("Issue does not belong to this sprint");
+        }
 
         issue.setSprint(null);   // back to backlog
         issueRepository.save(issue);
@@ -382,6 +403,7 @@ public class SprintServiceImpl implements SprintService {
         Sprint sprint = findSprint(sprintId);
 
         requireWorkspaceMember(sprint.getProject().getWorkspace().getId(), user.getId());
+        requireWorkspaceWritable(sprint.getProject());
 
         if (SprintStatus.ACTIVE.equals(sprint.getStatus())) {
             throw new IllegalArgumentException("An active sprint cannot be deleted. Complete it first.");
@@ -410,6 +432,9 @@ public class SprintServiceImpl implements SprintService {
         if (UserStatus.BANNED.equals(user.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot perform this action.");
         }
+        if (!UserStatus.ACTIVE.equals(user.getStatus())) {
+            throw new UserAccessDeniedException("Your account is not active");
+        }
         return user;
     }
 
@@ -420,6 +445,18 @@ public class SprintServiceImpl implements SprintService {
 
         if (!isMember) {
             throw new UserAccessDeniedException("You are not a member of this workspace");
+        }
+    }
+
+    private void requireWorkspaceWritable(Project project) {
+        if (project.getWorkspace().getSuspended()) {
+            throw new WorkspaceSuspendedException("Cannot modify sprints in a suspended workspace");
+        }
+    }
+
+    private void validateSprintDates(LocalDate startDate, LocalDate endDate) {
+        if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
+            throw new IllegalArgumentException("Sprint end date cannot be before its start date");
         }
     }
 

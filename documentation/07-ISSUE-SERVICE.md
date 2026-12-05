@@ -174,7 +174,7 @@ The same broadcast call appears after `assignIssue()`, `updateIssue()`, and `del
 | `PUT` | `/api/issues/{id}/assign` | Change/clear assignee — triggers board broadcast |
 | `DELETE` | `/api/issues/{id}` | Delete an issue |
 
-All endpoints require the caller to be an active workspace member of the project's parent workspace (the standard `requireWorkspaceMember` helper). There's no separate "issue owner" concept distinct from the reporter/assignee here — any workspace member can edit any issue, which reflects how most collaborative issue trackers work (unlike, say, a message, which is strictly editable only by its sender).
+Issue operations reject deleted, banned, and inactive accounts. Reads and updates require current workspace membership; an issue reporter may delete only while still a workspace member, while the workspace owner retains the documented delete override. Mutations are blocked when the workspace is suspended. There's no separate "issue owner" concept distinct from the reporter/assignee here — any workspace member can edit any issue, which reflects how most collaborative issue trackers work (unlike, say, a message, which is strictly editable only by its sender).
 
 ---
 

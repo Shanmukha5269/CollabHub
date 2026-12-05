@@ -41,11 +41,17 @@ public class Sprint {
     @Enumerated(EnumType.STRING) @Builder.Default
     private SprintStatus status = SprintStatus.PLANNING;
 
-    private LocalDateTime startDate;
-    private LocalDateTime endDate;
+    private LocalDate startDate;
+    private LocalDate endDate;
 
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "project_id", nullable = false)
     private Project project;
+
+    @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "creator_id", nullable = false)
+    private User creator;
+
+    private LocalDateTime startedAt;
+    private LocalDateTime completedAt;
 
     @CreationTimestamp private LocalDateTime createdAt;
     @UpdateTimestamp   private LocalDateTime updatedAt;
@@ -61,11 +67,11 @@ stateDiagram-v2
     [*] --> PLANNING: createSprint()
     PLANNING --> ACTIVE: startSprint()
     ACTIVE --> COMPLETED: completeSprint()
-    PLANNING --> [*]: deleteSprint() (allowed)
-    COMPLETED --> [*]: terminal — no further transitions
+    PLANNING --> [*]: deleteSprint()
+    COMPLETED --> [*]: deleteSprint()
 ```
 
-This is a strict, one-directional state machine — a sprint can never go backwards (`ACTIVE` can't return to `PLANNING`, `COMPLETED` can't reopen to `ACTIVE`). This mirrors real Scrum practice: once a sprint is closed, it's closed; if more work is needed, you start a *new* sprint rather than reopening an old one, preserving an honest historical record of what actually happened in each sprint.
+This is a strict, one-directional lifecycle — a sprint can never go backwards (`ACTIVE` can't return to `PLANNING`, `COMPLETED` can't reopen to `ACTIVE`). Sprints may be deleted unless they are active; deleting one returns its associated issues to the backlog.
 
 ### `startSprint()` — enforcing "only one active sprint per project"
 
@@ -74,17 +80,17 @@ This is a strict, one-directional state machine — a sprint can never go backwa
 public SprintResponseDTO startSprint(Long sprintId, String userEmail) {
     Sprint sprint = sprintRepository.findById(sprintId).orElseThrow(...);
     ...
+    Project project = projectRepository.findByIdForUpdate(sprint.getProject().getId()).orElseThrow(...);
     if (sprint.getStatus() != SprintStatus.PLANNING)
         throw new IllegalStateException("Only sprints in PLANNING status can be started");
 
-    boolean hasActiveSprint = sprintRepository
-            .findByProjectIdAndStatus(sprint.getProject().getId(), SprintStatus.ACTIVE)
-            .isPresent();
+    boolean hasActiveSprint = sprintRepository.existsByProjectIdAndStatus(
+            project.getId(), SprintStatus.ACTIVE);
     if (hasActiveSprint)
         throw new IllegalStateException("This project already has an active sprint. Complete it first.");
 
     sprint.setStatus(SprintStatus.ACTIVE);
-    sprint.setStartDate(LocalDateTime.now());
+    sprint.setStartedAt(LocalDateTime.now());
     sprintRepository.save(sprint);
     ...
 }
@@ -93,9 +99,9 @@ public SprintResponseDTO startSprint(Long sprintId, String userEmail) {
 Two guard checks, both essential to correct Scrum semantics:
 
 1. **You can only start a sprint that's still in `PLANNING`** — you can't "start" an already-active or already-completed sprint. This also implicitly prevents double-starting.
-2. **A project may have at most one `ACTIVE` sprint at a time.** This reflects standard Scrum practice — a team focuses on one sprint's worth of work at a time. Attempting to start a second sprint while one is already running is explicitly rejected with a clear, actionable error message ("Complete it first"), rather than silently allowing two concurrent active sprints, which would make the board (§5) ambiguous about which sprint's issues to show.
+2. **A project may have at most one `ACTIVE` sprint at a time.** The service takes a pessimistic lock on the project row before checking for another active sprint, so concurrent start requests for different sprints in the same project cannot both pass the guard. Attempting to start a second sprint while one is already running is rejected with a clear error ("Complete it first").
 
-`startDate` is stamped with the *actual* start moment (`LocalDateTime.now()`), not necessarily whatever date was originally planned at creation time — a deliberate choice to record real history over intended history.
+`startDate` and `endDate` are optional planned dates (`LocalDate`); the service rejects an end date earlier than the start date on create and update. The actual transition time is stored separately in `startedAt` (`LocalDateTime`), preserving the planned date.
 
 ### `completeSprint()` — the "what happens to unfinished work" decision
 
@@ -117,7 +123,7 @@ public SprintResponseDTO completeSprint(Long sprintId, String userEmail) {
     });
 
     sprint.setStatus(SprintStatus.COMPLETED);
-    sprint.setEndDate(LocalDateTime.now());
+    sprint.setCompletedAt(LocalDateTime.now());
     sprintRepository.save(sprint);
 
     // real-time board broadcast (see §6)
@@ -134,25 +140,39 @@ This is the module's **other** `@Transactional` write requiring multi-entity ato
 ## 4. Adding/Removing Issues — Moving Between Backlog and Sprint
 
 ```java
-public IssueResponseDTO addIssueToSprint(Long sprintId, Long issueId, String userEmail) {
-    Sprint sprint = sprintRepository.findById(sprintId).orElseThrow(...);
+public SprintResponseDTO addIssueToSprint(Long sprintId, Long issueId, String userEmail) {
+    User user = findActiveUser(userEmail);
+    Sprint sprint = findSprint(sprintId);
+    requireWorkspaceMember(sprint.getProject().getWorkspace().getId(), user.getId());
+    requireWorkspaceWritable(sprint.getProject());
+    if (SprintStatus.COMPLETED.equals(sprint.getStatus()))
+        throw new IllegalArgumentException("Cannot add issues to a completed sprint");
     Issue issue = issueRepository.findById(issueId).orElseThrow(...);
-
     if (!issue.getProject().getId().equals(sprint.getProject().getId()))
-        throw new IllegalArgumentException("Issue does not belong to the same project as the sprint");
-
+        throw new IllegalArgumentException("Issue does not belong to this project");
     issue.setSprint(sprint);
-    return convertToDTO(issueRepository.save(issue));
+    issueRepository.save(issue);
+    return convertToResponseDTO(sprint);
 }
 
-public IssueResponseDTO removeIssueFromSprint(Long issueId, String userEmail) {
+public SprintResponseDTO removeIssueFromSprint(Long sprintId, Long issueId, String userEmail) {
+    User user = findActiveUser(userEmail);
+    Sprint sprint = findSprint(sprintId);
+    requireWorkspaceMember(sprint.getProject().getWorkspace().getId(), user.getId());
+    requireWorkspaceWritable(sprint.getProject());
+    if (SprintStatus.COMPLETED.equals(sprint.getStatus()))
+        throw new IllegalArgumentException("Cannot remove issues from a completed sprint");
     Issue issue = issueRepository.findById(issueId).orElseThrow(...);
-    issue.setSprint(null);   // back to backlog
-    return convertToDTO(issueRepository.save(issue));
+    if (!issue.getProject().getId().equals(sprint.getProject().getId())
+            || issue.getSprint() == null || !issue.getSprint().getId().equals(sprintId))
+        throw new IllegalArgumentException("Issue does not belong to this sprint");
+    issue.setSprint(null);
+    issueRepository.save(issue);
+    return convertToResponseDTO(sprint);
 }
 ```
 
-The cross-project guard (`issue.getProject().getId().equals(sprint.getProject().getId())`) is a data-integrity safeguard specific to this operation: an issue from Project A should never end up inside a sprint belonging to Project B, since sprints and their boards are fundamentally scoped to a single project. Without this check, a caller with access to two different projects' IDs could otherwise mix them up by mistake (or on purpose) and corrupt the board's grouping logic.
+The cross-project guard (`issue.getProject().getId().equals(sprint.getProject().getId())`) is a data-integrity safeguard specific to this operation: an issue from Project A should never end up inside a sprint belonging to Project B, since sprints and their boards are fundamentally scoped to a single project. Removing an issue also verifies that it belongs to the requested sprint before clearing its sprint association; a mismatched sprint ID cannot move another sprint's issue into the backlog. All sprint mutations require an active workspace member and are rejected when the workspace is suspended.
 
 ---
 
