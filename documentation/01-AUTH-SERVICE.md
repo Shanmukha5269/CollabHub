@@ -84,7 +84,7 @@ app.jwt.expiration=86400000
 app.jwt.refresh-expiration=604800000
 ```
 
-Note `${JWT_KEY}` — this is itself a placeholder resolved from an environment variable (or a local `.env.properties` file, see `spring.config.import=optional:file:.env[.properties]` at the top of `application.properties`). **The signing secret is never hardcoded in source control.** This matters enormously: anyone who obtains this secret can forge valid tokens for *any* user, so it must be a long, random, environment-specific secret injected at deploy time.
+Note `${JWT_KEY}` — this is itself a placeholder resolved from an environment variable (or a local `.env` file, see `spring.config.import=optional:file:.env[.properties]` at the top of `application.properties`). **The signing secret is never hardcoded in source control.** This matters enormously: anyone who obtains this secret can forge valid tokens for *any* user, so it must be a long, random, environment-specific secret injected at deploy time. HS512 requires at least 64 bytes; generate a suitable local value with `openssl rand -hex 64` and keep it out of source control.
 
 ### Methods
 
