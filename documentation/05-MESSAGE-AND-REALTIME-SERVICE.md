@@ -156,8 +156,8 @@ public class Message {
     @ElementCollection
     @CollectionTable(name = "message_reactions")
     @MapKeyColumn(name = "emoji")
-    @Column(name = "user_ids")
-    private Map<String, Set<Long>> reactions = new HashMap<>();
+    @Column(name = "reaction_count")
+    private Map<String, Integer> reactions = new HashMap<>();
 
     private String relatedIssueKey;   // deliberately a loose String, not a FK — see below
 
@@ -171,7 +171,7 @@ public class Message {
 Interesting modeling choices:
 
 - **`mentions` is a real `@ManyToMany`** (through an auto-managed `message_mentions` join table) — unlike `WorkspaceMember`/`ChannelMember`, this relationship carries **no extra data** (you're either mentioned or you're not, with no role/timestamp needed per-mention), so a plain `@ManyToMany` is the right tool here, in contrast to those other relationships which needed to be promoted to full entities (see `03-WORKSPACE-SERVICE.md` §3 for that contrast explained).
-- **`reactions` uses `@ElementCollection` with a `Map<String, Set<Long>>`** — this is a slightly more advanced JPA mapping worth understanding: it stores, for each emoji string (`"👍"`, `"❤️"`), the *set of user IDs* who reacted with it, in a separate `message_reactions` table (no entity class needed — `@ElementCollection` is for collections of simple/embeddable values, not full entities, which is appropriate since a "reaction" here is just an emoji-to-userId pairing with no independent identity or lifecycle of its own).
+- **`reactions` is an aggregate `Map<String, Integer>`** retained for the existing REST response shape. Per-user ownership is stored separately in `message_user_reactions` through `MessageReaction`, with a database uniqueness constraint on `(message_id, user_id, emoji)`. This makes add/remove idempotent for each user while preserving reaction counts in `MessageResponseDTO`.
 - **`relatedIssueKey` is a plain `String`, not a `@ManyToOne` to `Issue`** — this is called out explicitly in the overview (§6) as a deliberate decoupling: it lets a message reference an issue (e.g. `"Discussing COLL-42"`) for UI purposes (linkifying/searching) without creating a hard foreign-key dependency between the `message` and `issue` packages, and without any risk that deleting an `Issue` could ever cascade into breaking or deleting a `Message`.
 
 ---
@@ -197,18 +197,17 @@ if (!message.getSender().getId().equals(user.getId()))
 
 Unlike channels (creator OR workspace-owner OR admin), message edit/delete is **strictly sender-only** — there's no "channel owner can edit anyone's message" escalation path in this codebase. Editing sets `edited = true` and stamps `editedAt`, which the frontend can use to show an "(edited)" label, mirroring familiar chat-app UX.
 
-### Reactions — toggle semantics
+### Reactions — one record per user and emoji
 
 ```java
-Set<Long> userIds = message.getReactions().computeIfAbsent(emoji, k -> new HashSet<>());
-if (userIds.contains(user.getId())) {
-    userIds.remove(user.getId());   // toggling off — clicking the same emoji again removes your reaction
-} else {
-    userIds.add(user.getId());
+Optional<MessageReaction> existing =
+        messageReactionRepository.findByMessageIdAndUserIdAndEmoji(messageId, user.getId(), emoji);
+if (existing.isEmpty()) {
+    // Persist the user's reaction and increment the aggregate count.
 }
 ```
 
-`addReaction` is really a **toggle**, not a strict add — if you react with `"👍"` and then call the same endpoint again with `"👍"`, your reaction is removed rather than the request failing or double-counting. This matches the click-to-toggle emoji-reaction UX common in chat apps (Slack, Discord).
+Adding a reaction twice from the same user does not increment the count twice. Removing a reaction removes only that user's record; callers cannot decrement other users' reactions. Both operations require channel access, and message mutations also reject suspended workspaces. The response still exposes the aggregate emoji-to-count map.
 
 ---
 
@@ -216,11 +215,13 @@ if (userIds.contains(user.getId())) {
 
 | Method | Path | Purpose | Broadcasts To |
 |---|---|---|---|
-| `POST` | `/api/messages` | Send a message | `/topic/channel/{channelId}` |
-| `PUT` | `/api/messages/{id}` | Edit (sender only) | `/topic/channel/{channelId}` |
-| `DELETE` | `/api/messages/{id}` | Delete (sender only) | `/topic/channel/{channelId}` |
-| `POST` | `/api/messages/{id}/reactions` | Toggle a reaction | `/topic/channel/{channelId}` |
-| `GET` | `/api/messages/channel/{channelId}` | Paginated message history for a channel | — (plain REST read, no broadcast) |
+| `POST` | `/api/channels/{channelId}/messages` | Send a message | `/topic/messages` (currently global; channel-scoped delivery is the next WebSocket phase) |
+| `PUT` | `/api/channels/{channelId}/messages/{id}` | Edit own message | `/topic/messages` |
+| `DELETE` | `/api/channels/{channelId}/messages/{id}` | Delete own message | `/topic/messages` |
+| `POST` | `/api/channels/{channelId}/messages/{id}/reactions/{emoji}` | Add own reaction | — |
+| `DELETE` | `/api/channels/{channelId}/messages/{id}/reactions/{emoji}` | Remove own reaction | — |
+| `GET` | `/api/channels/{channelId}/messages?page=0&size=20` | Paginated message history | — |
+| `GET` | `/api/channels/{channelId}/messages/{id}` | Get a message in that channel | — |
 
 ---
 
@@ -279,8 +280,8 @@ A: Not without changes — `enableSimpleBroker` is in-memory per instance. A mes
 **Q: Can I edit or delete someone else's message if I'm the channel creator?**
 A: No — message edit/delete is strictly limited to the original sender in this codebase, with no creator/owner/admin override.
 
-**Q: What happens if I react to a message with the same emoji twice?**
-A: Your reaction is removed — `addReaction` is a toggle, not a strict add.
+**Q: What happens if I add the same emoji reaction twice?**
+A: The second add is idempotent. To remove a reaction, call the delete reaction endpoint; it removes only the authenticated user's reaction.
 
 **Q: Does `relatedIssueKey` guarantee the referenced issue still exists?**
 A: No — it's a plain string, not a validated foreign key. It's intentionally loose so the `message` module has zero hard dependency on the `issue` module; a stale or even a mistyped issue key is possible and simply wouldn't resolve to anything on the frontend.

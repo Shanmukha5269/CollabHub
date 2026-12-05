@@ -5,8 +5,10 @@ import com.collabHub.message.dto.MessageResponseDTO;
 import com.collabHub.message.dto.UpdateMessageDTO;
 import com.collabHub.channel.entity.Channel;
 import com.collabHub.message.entity.Message;
+import com.collabHub.message.entity.MessageReaction;
 import com.collabHub.channel.repository.ChannelRepository;
 import com.collabHub.message.repository.MessageRepository;
+import com.collabHub.message.repository.MessageReactionRepository;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import com.collabHub.common.exception.*;
 import com.collabHub.user.entity.User;
@@ -34,6 +36,7 @@ import java.util.stream.Collectors;
 public class MessageServiceImpl implements MessageService {
 
     private final MessageRepository messageRepository;
+    private final MessageReactionRepository messageReactionRepository;
     private final ChannelRepository channelRepository;
     private final UserRepository userRepository;
     private final WorkspaceMemberRepository workspaceMemberRepository;
@@ -48,13 +51,7 @@ public class MessageServiceImpl implements MessageService {
         User sender = userRepository.findByEmail(senderEmail)
                 .orElseThrow(() -> new UserNotFoundException("User not found with email: " + senderEmail));
 
-        if (sender.getDeletedAt() != null) {
-            throw new UserNotFoundException("User account is deleted");
-        }
-
-        if (UserStatus.BANNED.equals(sender.getStatus())) {
-            throw new UserBannedException("Your account has been banned. You cannot send messages.");
-        }
+        requireActiveUser(sender);
 
         // 2. Find and validate the channel
         Channel channel = channelRepository.findById(channelId)
@@ -66,18 +63,7 @@ public class MessageServiceImpl implements MessageService {
         }
 
         // 4. Check membership
-        boolean isChannelMember = channel.getMembers().contains(sender);
-        boolean isWorkspaceMember = workspaceMemberRepository
-                .findByWorkspaceIdAndUserIdAndRemovedAtIsNull(channel.getWorkspace().getId(), sender.getId())
-                .isPresent();
-
-        if (!isWorkspaceMember) {
-            throw new UserAccessDeniedException("You are not a member of this workspace");
-        }
-
-        if (channel.getIsPrivate() && !isChannelMember) {
-            throw new UserAccessDeniedException("You are not a member of this private channel");
-        }
+        requireChannelAccess(channel, sender);
 
         // 5. Create and save the message
         // relatedIssueKey is stored as-is from the DTO — null if not provided
@@ -140,32 +126,19 @@ public class MessageServiceImpl implements MessageService {
 
     @Override
     @Transactional(readOnly = true)
-    public MessageResponseDTO getMessageById(Long messageId, String userEmail) {
+    public MessageResponseDTO getMessageById(Long channelId, Long messageId, String userEmail) {
         log.info("Fetching message: {} for user: {}", messageId, userEmail);
 
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new UserNotFoundException("User not found with email: " + userEmail));
 
-        if (user.getDeletedAt() != null) {
-            throw new UserNotFoundException("User account is deleted");
-        }
+        requireActiveUser(user);
 
         Message message = messageRepository.findById(messageId)
                 .orElseThrow(() -> new MessageNotFoundException("Message not found with ID: " + messageId));
 
-        Channel channel = message.getChannel();
-        boolean isChannelMember = channel.getMembers().contains(user);
-        boolean isWorkspaceMember = workspaceMemberRepository
-                .findByWorkspaceIdAndUserIdAndRemovedAtIsNull(channel.getWorkspace().getId(), user.getId())
-                .isPresent();
-
-        if (!isWorkspaceMember) {
-            throw new UserAccessDeniedException("You are not a member of this workspace");
-        }
-
-        if (channel.getIsPrivate() && !isChannelMember) {
-            throw new UserAccessDeniedException("You are not a member of this private channel");
-        }
+        requireMessageChannel(message, channelId);
+        requireChannelAccess(message.getChannel(), user);
 
         return convertToResponseDTO(message);
     }
@@ -178,47 +151,30 @@ public class MessageServiceImpl implements MessageService {
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new UserNotFoundException("User not found with email: " + userEmail));
 
-        if (user.getDeletedAt() != null) {
-            throw new UserNotFoundException("User account is deleted");
-        }
+        requireActiveUser(user);
 
         Channel channel = channelRepository.findById(channelId)
                 .orElseThrow(() -> new ChannelNotFoundException("Channel not found with ID: " + channelId));
-
-        boolean isChannelMember = channel.getMembers().contains(user);
-        boolean isWorkspaceMember = workspaceMemberRepository
-                .findByWorkspaceIdAndUserIdAndRemovedAtIsNull(channel.getWorkspace().getId(), user.getId())
-                .isPresent();
-
-        if (!isWorkspaceMember) {
-            throw new UserAccessDeniedException("You are not a member of this workspace");
-        }
-
-        if (channel.getIsPrivate() && !isChannelMember) {
-            throw new UserAccessDeniedException("You are not a member of this private channel");
-        }
+        requireChannelAccess(channel, user);
 
         Page<Message> messages = messageRepository.findByChannelIdPaginated(channelId, pageable);
         return messages.map(this::convertToResponseDTO);
     }
 
     @Override
-    public MessageResponseDTO editMessage(Long messageId, UpdateMessageDTO updateMessageDTO, String userEmail) {
+    public MessageResponseDTO editMessage(Long channelId, Long messageId, UpdateMessageDTO updateMessageDTO, String userEmail) {
         log.info("Editing message: {} by user: {}", messageId, userEmail);
 
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new UserNotFoundException("User not found with email: " + userEmail));
 
-        if (user.getDeletedAt() != null) {
-            throw new UserNotFoundException("User account is deleted");
-        }
-
-        if (UserStatus.BANNED.equals(user.getStatus())) {
-            throw new UserBannedException("Your account has been banned. You cannot edit messages.");
-        }
+        requireActiveUser(user);
 
         Message message = messageRepository.findById(messageId)
                 .orElseThrow(() -> new MessageNotFoundException("Message not found with ID: " + messageId));
+        requireMessageChannel(message, channelId);
+        requireChannelAccess(message.getChannel(), user);
+        requireWorkspaceWritable(message.getChannel().getWorkspace());
 
         if (!message.getSender().getId().equals(user.getId())) {
             throw new UserAccessDeniedException("You can only edit your own messages");
@@ -277,18 +233,19 @@ public class MessageServiceImpl implements MessageService {
     }
 
     @Override
-    public void deleteMessage(Long messageId, String userEmail) {
+    public void deleteMessage(Long channelId, Long messageId, String userEmail) {
         log.info("Deleting message: {} by user: {}", messageId, userEmail);
 
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new UserNotFoundException("User not found with email: " + userEmail));
 
-        if (user.getDeletedAt() != null) {
-            throw new UserNotFoundException("User account is deleted");
-        }
+        requireActiveUser(user);
 
         Message message = messageRepository.findById(messageId)
                 .orElseThrow(() -> new MessageNotFoundException("Message not found with ID: " + messageId));
+        requireMessageChannel(message, channelId);
+        requireChannelAccess(message.getChannel(), user);
+        requireWorkspaceWritable(message.getChannel().getWorkspace());
 
         if (!message.getSender().getId().equals(user.getId())) {
             throw new UserAccessDeniedException("You can only delete your own messages");
@@ -305,20 +262,29 @@ public class MessageServiceImpl implements MessageService {
     }
 
     @Override
-    public MessageResponseDTO addReaction(Long messageId, String emoji, String userEmail) {
+    public MessageResponseDTO addReaction(Long channelId, Long messageId, String emoji, String userEmail) {
         log.info("Adding reaction: {} to message: {} by user: {}", emoji, messageId, userEmail);
 
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new UserNotFoundException("User not found with email: " + userEmail));
 
-        if (user.getDeletedAt() != null) {
-            throw new UserNotFoundException("User account is deleted");
-        }
+        requireActiveUser(user);
 
-        Message message = messageRepository.findById(messageId)
+        Message message = messageRepository.findByIdForUpdate(messageId)
                 .orElseThrow(() -> new MessageNotFoundException("Message not found with ID: " + messageId));
+        requireMessageChannel(message, channelId);
+        requireChannelAccess(message.getChannel(), user);
+        requireWorkspaceWritable(message.getChannel().getWorkspace());
 
-        message.getReactions().put(emoji, message.getReactions().getOrDefault(emoji, 0) + 1);
+        if (messageReactionRepository.findByMessageIdAndUserIdAndEmoji(messageId, user.getId(), emoji).isEmpty()) {
+            MessageReaction reaction = MessageReaction.builder()
+                    .message(message)
+                    .user(user)
+                    .emoji(emoji)
+                    .build();
+            messageReactionRepository.save(reaction);
+            message.getReactions().merge(emoji, 1, Integer::sum);
+        }
 
         Message updatedMessage = messageRepository.save(message);
         log.info("Reaction added successfully to message: {}", messageId);
@@ -327,27 +293,32 @@ public class MessageServiceImpl implements MessageService {
     }
 
     @Override
-    public MessageResponseDTO removeReaction(Long messageId, String emoji, String userEmail) {
+    public MessageResponseDTO removeReaction(Long channelId, Long messageId, String emoji, String userEmail) {
         log.info("Removing reaction: {} from message: {} by user: {}", emoji, messageId, userEmail);
 
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new UserNotFoundException("User not found with email: " + userEmail));
 
-        if (user.getDeletedAt() != null) {
-            throw new UserNotFoundException("User account is deleted");
-        }
+        requireActiveUser(user);
 
-        Message message = messageRepository.findById(messageId)
+        Message message = messageRepository.findByIdForUpdate(messageId)
                 .orElseThrow(() -> new MessageNotFoundException("Message not found with ID: " + messageId));
+        requireMessageChannel(message, channelId);
+        requireChannelAccess(message.getChannel(), user);
+        requireWorkspaceWritable(message.getChannel().getWorkspace());
 
-        if (message.getReactions().containsKey(emoji)) {
-            int count = message.getReactions().get(emoji);
-            if (count > 1) {
-                message.getReactions().put(emoji, count - 1);
-            } else {
-                message.getReactions().remove(emoji);
-            }
-        }
+        messageReactionRepository.findByMessageIdAndUserIdAndEmoji(messageId, user.getId(), emoji)
+                .ifPresent(reaction -> {
+                    messageReactionRepository.delete(reaction);
+                    if (message.getReactions().containsKey(emoji)) {
+                        int count = message.getReactions().get(emoji);
+                        if (count > 1) {
+                            message.getReactions().put(emoji, count - 1);
+                        } else {
+                            message.getReactions().remove(emoji);
+                        }
+                    }
+                });
 
         Message updatedMessage = messageRepository.save(message);
         log.info("Reaction removed successfully from message: {}", messageId);
@@ -377,5 +348,38 @@ public class MessageServiceImpl implements MessageService {
                                 .build())
                         .collect(Collectors.toSet()))
                 .build();
+    }
+
+    private void requireActiveUser(User user) {
+        if (UserStatus.BANNED.equals(user.getStatus())) {
+            throw new UserBannedException("Your account has been banned. You cannot perform this action.");
+        }
+        if (user.getDeletedAt() != null || !UserStatus.ACTIVE.equals(user.getStatus())) {
+            throw new UserNotFoundException("User account is inactive");
+        }
+    }
+
+    private void requireChannelAccess(Channel channel, User user) {
+        boolean isWorkspaceMember = workspaceMemberRepository
+                .findByWorkspaceIdAndUserIdAndRemovedAtIsNull(channel.getWorkspace().getId(), user.getId())
+                .isPresent();
+        if (!isWorkspaceMember) {
+            throw new UserAccessDeniedException("You are not a member of this workspace");
+        }
+        if (channel.getIsPrivate() && !channel.getMembers().contains(user)) {
+            throw new UserAccessDeniedException("You are not a member of this private channel");
+        }
+    }
+
+    private void requireMessageChannel(Message message, Long channelId) {
+        if (!message.getChannel().getId().equals(channelId)) {
+            throw new MessageNotFoundException("Message not found in channel: " + channelId);
+        }
+    }
+
+    private void requireWorkspaceWritable(Workspace workspace) {
+        if (workspace.getSuspended()) {
+            throw new WorkspaceSuspendedException("Cannot modify messages in a suspended workspace");
+        }
     }
 }

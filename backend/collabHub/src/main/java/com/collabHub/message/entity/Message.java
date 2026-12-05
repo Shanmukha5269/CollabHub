@@ -69,6 +69,12 @@ public class Message {
     @Builder.Default
     private Map<String, Integer> reactions = new HashMap<>();
 
+    @OneToMany(mappedBy = "message", cascade = CascadeType.ALL, orphanRemoval = true)
+    @Builder.Default
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private Set<MessageReaction> userReactions = new HashSet<>();
+
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(
             name = "message_mentions",

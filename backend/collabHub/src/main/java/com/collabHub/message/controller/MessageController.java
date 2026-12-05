@@ -37,7 +37,7 @@ public class MessageController {
      * @return created message response
      */
     @PostMapping
-    public ResponseEntity<MessageResponseDTO> sendMessage(@Valid @PathVariable Long channelId, @RequestBody CreateMessageDTO request) {
+    public ResponseEntity<MessageResponseDTO> sendMessage(@PathVariable Long channelId, @Valid @RequestBody CreateMessageDTO request) {
         log.info("Message send request to channel: {}", channelId);
 
         String currentUserEmail = SecurityUtil.getCurrentUserEmail();
@@ -53,11 +53,11 @@ public class MessageController {
      * @return message details
      */
     @GetMapping("/{id}")
-    public ResponseEntity<MessageResponseDTO> getMessageById(@PathVariable Long id) {
+    public ResponseEntity<MessageResponseDTO> getMessageById(@PathVariable Long channelId, @PathVariable Long id) {
         log.info("Get message request for ID: {}", id);
 
         String currentUserEmail = SecurityUtil.getCurrentUserEmail();
-        MessageResponseDTO response = messageService.getMessageById(id, currentUserEmail);
+        MessageResponseDTO response = messageService.getMessageById(channelId, id, currentUserEmail);
 
         return ResponseEntity.ok(response);
     }
@@ -101,12 +101,12 @@ public class MessageController {
      * @return updated message response
      */
     @PutMapping("/{id}")
-    public ResponseEntity<MessageResponseDTO> editMessage(@PathVariable Long id,
+    public ResponseEntity<MessageResponseDTO> editMessage(@PathVariable Long channelId, @PathVariable Long id,
                                                          @Valid @RequestBody UpdateMessageDTO request) {
         log.info("Edit message request for ID: {}", id);
 
         String currentUserEmail = SecurityUtil.getCurrentUserEmail();
-        MessageResponseDTO response = messageService.editMessage(id, request, currentUserEmail);
+        MessageResponseDTO response = messageService.editMessage(channelId, id, request, currentUserEmail);
 
         return ResponseEntity.ok(response);
     }
@@ -118,11 +118,11 @@ public class MessageController {
      * @return no content response
      */
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteMessage(@PathVariable Long id) {
+    public ResponseEntity<Void> deleteMessage(@PathVariable Long channelId, @PathVariable Long id) {
         log.info("Delete message request for ID: {}", id);
 
         String currentUserEmail = SecurityUtil.getCurrentUserEmail();
-        messageService.deleteMessage(id, currentUserEmail);
+        messageService.deleteMessage(channelId, id, currentUserEmail);
 
         return ResponseEntity.noContent().build();
     }
@@ -135,12 +135,13 @@ public class MessageController {
      * @return updated message response
      */
     @PostMapping("/{id}/reactions/{emoji}")
-    public ResponseEntity<MessageResponseDTO> addReaction(@PathVariable Long id,
+    public ResponseEntity<MessageResponseDTO> addReaction(@PathVariable Long channelId,
+                                                         @PathVariable Long id,
                                                          @PathVariable String emoji) {
         log.info("Add reaction: {} to message: {} request", emoji, id);
 
         String currentUserEmail = SecurityUtil.getCurrentUserEmail();
-        MessageResponseDTO response = messageService.addReaction(id, emoji, currentUserEmail);
+        MessageResponseDTO response = messageService.addReaction(channelId, id, emoji, currentUserEmail);
 
         return ResponseEntity.ok(response);
     }
@@ -153,12 +154,13 @@ public class MessageController {
      * @return updated message response
      */
     @DeleteMapping("/{id}/reactions/{emoji}")
-    public ResponseEntity<MessageResponseDTO> removeReaction(@PathVariable Long id,
+    public ResponseEntity<MessageResponseDTO> removeReaction(@PathVariable Long channelId,
+                                                            @PathVariable Long id,
                                                             @PathVariable String emoji) {
         log.info("Remove reaction: {} from message: {} request", emoji, id);
 
         String currentUserEmail = SecurityUtil.getCurrentUserEmail();
-        MessageResponseDTO response = messageService.removeReaction(id, emoji, currentUserEmail);
+        MessageResponseDTO response = messageService.removeReaction(channelId, id, emoji, currentUserEmail);
 
         return ResponseEntity.ok(response);
     }

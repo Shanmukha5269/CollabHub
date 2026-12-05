@@ -6,16 +6,23 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface MessageRepository extends JpaRepository<Message, Long> {
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT m FROM Message m WHERE m.id = :messageId")
+    Optional<Message> findByIdForUpdate(@Param("messageId") Long messageId);
+
     /**
-     * Find all messages by channel ID with pagination, excluding soft-deleted messages
+     * Find all messages by channel ID with pagination
      */
     @Query("SELECT m FROM Message m WHERE m.channel.id = :channelId ORDER BY m.createdAt DESC")
     Page<Message> findByChannelIdPaginated(@Param("channelId") Long channelId, Pageable pageable);
@@ -33,7 +40,7 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
     List<Message> findByChannelIdAndCreatedAfter(@Param("channelId") Long channelId, @Param("fromDate") LocalDateTime fromDate);
 
     /**
-     * Count total messages in a channel (excluding soft-deleted)
+     * Count all messages in a channel
      */
     @Query("SELECT COUNT(m) FROM Message m WHERE m.channel.id = :channelId")
     Long countByChannelId(@Param("channelId") Long channelId);

@@ -17,7 +17,7 @@ public interface MessageService {
     /**
      * Get a message by ID
      */
-    MessageResponseDTO getMessageById(Long messageId, String userEmail);
+    MessageResponseDTO getMessageById(Long channelId, Long messageId, String userEmail);
 
     /**
      * Get all messages in a channel (paginated)
@@ -27,20 +27,20 @@ public interface MessageService {
     /**
      * Edit a message (only sender can edit)
      */
-    MessageResponseDTO editMessage(Long messageId, UpdateMessageDTO updateMessageDTO, String userEmail);
+    MessageResponseDTO editMessage(Long channelId, Long messageId, UpdateMessageDTO updateMessageDTO, String userEmail);
 
     /**
      * Delete a message
      */
-    void deleteMessage(Long messageId, String userEmail);
+    void deleteMessage(Long channelId, Long messageId, String userEmail);
 
     /**
      * Add a reaction to a message
      */
-    MessageResponseDTO addReaction(Long messageId, String emoji, String userEmail);
+    MessageResponseDTO addReaction(Long channelId, Long messageId, String emoji, String userEmail);
 
     /**
      * Remove a reaction from a message
      */
-    MessageResponseDTO removeReaction(Long messageId, String emoji, String userEmail);
+    MessageResponseDTO removeReaction(Long channelId, Long messageId, String emoji, String userEmail);
 }
