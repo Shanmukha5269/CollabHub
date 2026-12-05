@@ -131,7 +131,7 @@ public UserResponseDTO registerUser(UserRequestDTO dto) {
             .name(dto.getName())
             .email(dto.getEmail())
             .password(encodedPassword)
-            .role(dto.getRole())
+            .role(Role.USER)
             .status(UserStatus.ACTIVE)
             .build();
 
@@ -149,7 +149,7 @@ public UserResponseDTO registerUser(UserRequestDTO dto) {
 1. **Duplicate email check first** — an explicit `SELECT` before the `INSERT`, so the failure mode is a clean, predictable `409 Conflict` with a helpful message rather than a raw `DataIntegrityViolationException` from the database's unique constraint (which would otherwise fall through to the generic `500` handler in `GlobalExceptionHandler`).
 2. **`passwordEncoder.encode(...)`** hashes the plaintext password with BCrypt (including a random salt baked into the resulting hash string) *before* it ever touches the database. The raw password from the request is never persisted or logged.
 3. **Builder pattern for entity construction** (`User.builder()...`) — reads clearly at the call site about which field is which, compared to a long positional constructor.
-4. **Note the interesting design choice: `role` is taken directly from the client-submitted `UserRequestDTO`.** `@NotNull` on `UserRequestDTO.role` makes the client *required* to specify `USER` or `ADMIN` at registration time. There is no server-side restriction preventing a public, unauthenticated caller from registering themselves directly as `ADMIN`. This is worth flagging explicitly as a **security consideration**: in a production system, you would typically either (a) hardcode `role = USER` server-side for the public registration endpoint and provision admins through a separate, protected flow, or (b) require an existing admin to invite/promote new admins. As written, `POST /api/users/register` with `{"role":"ADMIN", ...}` in the body is honored as-is. This is exactly the kind of detail worth calling out when reviewing or extending this codebase.
+4. **The public registration endpoint always assigns `Role.USER` on the server.** The optional `role` request property remains accepted for compatibility with existing clients, but is ignored; callers cannot grant themselves admin privileges. Admin accounts must be provisioned through a trusted administrative process.
 5. **The response DTO deliberately omits `password`.** Compare the fields on `UserResponseDTO` to `User` — there is no getter/field for the password hash anywhere in the DTO, so it's structurally impossible for `registerUser()` to leak it, even by accident.
 
 ---

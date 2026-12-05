@@ -5,6 +5,7 @@ import com.collabHub.auth.dto.LoginResponseDTO;
 import com.collabHub.auth.security.JwtTokenProvider;
 import com.collabHub.common.exception.UserNotFoundException;
 import com.collabHub.user.entity.User;
+import com.collabHub.user.entity.UserStatus;
 import com.collabHub.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,8 +35,12 @@ public class AuthServiceImpl implements AuthService {
         User user = userRepository.findByEmail(loginRequestDTO.getEmail())
                 .orElseThrow(() -> {
                     log.warn("User not found: {}", loginRequestDTO.getEmail());
-                    return new UserNotFoundException("User not found");
+                    return new UserNotFoundException("Invalid email or password");
                 });
+
+        if (user.getDeletedAt() != null || !UserStatus.ACTIVE.equals(user.getStatus())) {
+            throw new UserNotFoundException("Invalid email or password");
+        }
 
         // Validate password
         if (!passwordEncoder.matches(loginRequestDTO.getPassword(), user.getPassword())) {

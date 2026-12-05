@@ -17,12 +17,11 @@ import com.collabHub.workspace.service.WorkspaceService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.stream.Collectors;
+import java.util.Locale;
 import java.util.List;
 
 
@@ -131,7 +130,7 @@ public class AdminServiceImpl implements AdminService {
         LocalDateTime sevenDaysAgo = LocalDateTime.now().minusDays(7);
 
         // Calculate statistics using repository queries
-        Long totalUsers = userRepository.count();
+        Long totalUsers = userRepository.countActiveUsers();
         Long activeUsers = userRepository.countByStatus(UserStatus.ACTIVE);
         Long inactiveUsers = userRepository.countByStatus(UserStatus.INACTIVE);
         Long bannedUsers = userRepository.countByStatus(UserStatus.BANNED);
@@ -167,27 +166,18 @@ public class AdminServiceImpl implements AdminService {
         
         verifyAdminRole(currentUserEmail);
 
-        Page<User> results = userRepository.findAllActiveUsers(pageable);
-        
-        List<User> filteredList = results.getContent().stream()
-            .filter(user -> {
-                boolean matchesQuery = searchQuery == null || 
-                                     user.getName().toLowerCase().contains(searchQuery.toLowerCase()) ||
-                                     user.getEmail().toLowerCase().contains(searchQuery.toLowerCase());
-                
-                boolean matchesStatus = status == null || 
-                                      user.getStatus().toString().equals(status);
-                
-                boolean matchesRole = role == null || 
-                                    user.getRole().toString().equals(role);
-                
-                return matchesQuery && matchesStatus && matchesRole;
-            })
-            .collect(Collectors.toList());
+        String normalizedQuery = searchQuery == null || searchQuery.isBlank()
+                ? null
+                : searchQuery.trim();
+        UserStatus statusFilter = status == null || status.isBlank()
+                ? null
+                : UserStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
+        Role roleFilter = role == null || role.isBlank()
+                ? null
+                : Role.valueOf(role.trim().toUpperCase(Locale.ROOT));
 
-        Page<User> filtered = new PageImpl<>(filteredList, pageable, results.getTotalElements());
-        
-        return filtered.map(this::convertToProfileDTO);
+        return userRepository.searchActiveUsers(normalizedQuery, statusFilter, roleFilter, pageable)
+                .map(this::convertToProfileDTO);
     }
 
     @Override

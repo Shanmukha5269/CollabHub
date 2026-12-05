@@ -40,7 +40,7 @@ public class UserServiceImpl implements UserService {
                 .name(dto.getName())
                 .email(dto.getEmail())
                 .password(encodedPassword)
-                .role(dto.getRole())
+                .role(Role.USER)
                 .status(UserStatus.ACTIVE)
                 .build();
 

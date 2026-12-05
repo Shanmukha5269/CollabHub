@@ -23,6 +23,20 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("SELECT u FROM User u WHERE u.deletedAt IS NULL")
     Page<User> findAllActiveUsers(Pageable pageable);
 
+    @Query("SELECT COUNT(u) FROM User u WHERE u.deletedAt IS NULL")
+    Long countActiveUsers();
+
+    @Query("SELECT u FROM User u WHERE u.deletedAt IS NULL " +
+            "AND (:query IS NULL OR LOWER(u.name) LIKE LOWER(CONCAT('%', :query, '%')) " +
+            "OR LOWER(u.email) LIKE LOWER(CONCAT('%', :query, '%'))) " +
+            "AND (:status IS NULL OR u.status = :status) " +
+            "AND (:role IS NULL OR u.role = :role)")
+    Page<User> searchActiveUsers(
+            @Param("query") String query,
+            @Param("status") UserStatus status,
+            @Param("role") Role role,
+            Pageable pageable);
+
     /**
      * Find user by email that is not soft deleted
      */

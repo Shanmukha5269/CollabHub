@@ -4,6 +4,7 @@ import com.collabHub.auth.dto.AuthResponseDTO;
 import com.collabHub.auth.dto.LoginRequestDTO;
 import com.collabHub.auth.dto.LoginResponseDTO;
 import com.collabHub.auth.service.AuthService;
+import com.collabHub.common.exception.UserNotFoundException;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -43,12 +44,12 @@ public class AuthController {
             log.info("Login successful for email: {}", loginRequestDTO.getEmail());
             return ResponseEntity.ok(authResponse);
 
-        } catch (Exception ex) {
-            log.error("Login failed: {}", ex.getMessage());
+        } catch (UserNotFoundException ex) {
+            log.warn("Login rejected for email: {}", loginRequestDTO.getEmail());
             
             AuthResponseDTO errorResponse = AuthResponseDTO.builder()
                     .success(false)
-                    .message(ex.getMessage())
+                    .message("Invalid email or password")
                     .status(HttpStatus.UNAUTHORIZED.value())
                     .build();
 

@@ -190,7 +190,11 @@ Every controller in every module calls this one static method to answer "who is 
 @Override
 public LoginResponseDTO login(LoginRequestDTO loginRequestDTO) {
     User user = userRepository.findByEmail(loginRequestDTO.getEmail())
-            .orElseThrow(() -> new UserNotFoundException("User not found"));
+            .orElseThrow(() -> new UserNotFoundException("Invalid email or password"));
+
+    if (user.getDeletedAt() != null || user.getStatus() != UserStatus.ACTIVE) {
+        throw new UserNotFoundException("Invalid email or password");
+    }
 
     if (!passwordEncoder.matches(loginRequestDTO.getPassword(), user.getPassword())) {
         throw new UserNotFoundException("Invalid email or password");
@@ -215,13 +219,13 @@ public LoginResponseDTO login(LoginRequestDTO loginRequestDTO) {
 
 Step by step:
 
-1. **Look up by email.** If no such user exists, throw `UserNotFoundException("User not found")`.
+1. **Look up by email.** Unknown addresses, incorrect passwords, banned/inactive accounts, and soft-deleted accounts all receive the same generic authentication failure.
 2. **Verify the password** using `passwordEncoder.matches(rawPassword, storedHash)`. This is the correct, safe way to compare — you never decrypt a BCrypt hash back to plaintext (it's a one-way hash); `matches()` re-hashes the supplied plaintext with the same salt embedded in the stored hash and compares the results.
 3. **If the password is wrong, throw the *same* exception type and a deliberately generic message** (`"Invalid email or password"`) rather than something like `"Wrong password"`. As explained in the overview §5.5, this prevents an attacker from using differing error messages to enumerate which emails are registered.
 4. **On success, update `lastLoginAt`.** This single timestamp field powers several Admin statistics later (e.g. "users active this week/month" — see the Admin service doc), which is a good example of a small, cheap side-effect at login time paying off in a completely different module later.
 5. **Issue both tokens** and build the response, including a nested `UserInfoDTO` so the frontend gets basic profile info (id, name, email, role) back immediately without a second round-trip call.
 
-Notice **there is no explicit ban/soft-delete check inside `login()` itself.** A banned or soft-deleted user can still successfully authenticate (their password is still valid, and `findByEmail` doesn't filter deleted users here — contrast with `findActiveUserByEmail`, an *unused* repository method that exists but isn't called by the login flow). Instead, the ban/soft-delete rejection happens **on every subsequent business action** via the guard block (see overview §4) — e.g. a banned user gets a valid token but then gets `403 UserBannedException` the moment they try to create a workspace or send a message. This is a legitimate design choice (arguably even useful: a banned user can still see a "you are banned" message from an authenticated session rather than being stuck at a generic login failure) but it's worth knowing precisely where the enforcement boundary sits.
+Login rejects any account that is not active or is soft-deleted before issuing tokens. The response deliberately does not reveal whether the email exists or why the account is unavailable.
 
 ---
 
@@ -241,9 +245,9 @@ public class AuthController {
             return ResponseEntity.ok(AuthResponseDTO.builder()
                     .success(true).message("Login successful").data(response)
                     .status(HttpStatus.OK.value()).build());
-        } catch (Exception ex) {
+        } catch (UserNotFoundException ex) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(AuthResponseDTO.builder()
-                    .success(false).message(ex.getMessage())
+                    .success(false).message("Invalid email or password")
                     .status(HttpStatus.UNAUTHORIZED.value()).build());
         }
     }
@@ -253,7 +257,7 @@ public class AuthController {
 Two things worth calling out:
 
 1. **`@Valid @RequestBody LoginRequestDTO`** — triggers Jakarta Bean Validation on the incoming JSON body against the annotations on `LoginRequestDTO` (`@Email`, `@NotBlank`). If validation fails (e.g. malformed email, empty password), Spring throws `MethodArgumentNotValidException` *before* the controller body even runs, which `GlobalExceptionHandler` catches and turns into a `400 Bad Request` with a field-by-field error map.
-2. **This is one of the few controllers in the whole codebase with a local `try/catch`.** Every other module's controllers let exceptions propagate up to `GlobalExceptionHandler`. Here, the catch is deliberate: *regardless* of what actually goes wrong inside `login()` (user not found, wrong password, or anything else), the controller forces the HTTP status to `401 Unauthorized` and wraps it in the module's own `AuthResponseDTO` envelope shape (`{success, message, data, status}`) rather than the generic error shape `GlobalExceptionHandler` would produce. This is a stylistic inconsistency worth noting if you're standardizing the codebase later — but functionally it correctly returns `401` for all login failures.
+2. **Only authentication failures are converted to `401`.** Unexpected exceptions propagate to `GlobalExceptionHandler` as server failures rather than being misreported as invalid credentials.
 
 ---
 
