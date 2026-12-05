@@ -14,8 +14,8 @@ import lombok.*;
  *   "role": "MEMBER"
  * }
  * 
- * Note: New members are added as MEMBER by default
- *       To make someone an OWNER, use the role update endpoint after they join
+ * Note: New members are always added as MEMBER. Transfer ownership using
+ *       PUT /api/workspaces/{workspaceId}/transfer-ownership.
  */
 @Getter
 @Setter
@@ -33,7 +33,7 @@ public class AddWorkspaceMemberDTO {
     /**
      * Role to assign to the user in this workspace
      * Default: MEMBER
-     * Can be: MEMBER, OWNER
+     * Only MEMBER is accepted; ownership is changed through transfer-ownership.
      */
     @Builder.Default
     private String role = "MEMBER";

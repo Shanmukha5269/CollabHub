@@ -158,16 +158,24 @@ public class WorkspaceServiceImpl implements WorkspaceService {
             log.warn("Banned user {} attempted to access workspace", ownerEmail);
             throw new UserBannedException("Your account has been banned. You cannot perform this action.");
         }
+        if (!UserStatus.ACTIVE.equals(user.getStatus())) {
+            throw new UserNotFoundException("User account is inactive");
+        }
 
-        // 4. Find the workspace by ID (not restricted by ownership)
-        // Any authenticated user can view any workspace
+        // 4. Find the workspace
         Workspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> {
                     log.warn("Workspace {} not found", workspaceId);
                     return new IllegalArgumentException("Workspace not found");
                 });
 
-        // 5. Check if workspace is suspended
+        // 5. Workspace details include member information, so membership is required.
+        if (!Role.ADMIN.equals(user.getRole())
+                && !memberRepository.existsByWorkspaceIdAndUserIdAndRemovedAtIsNull(workspaceId, user.getId())) {
+            throw new UserAccessDeniedException("You must be a member of this workspace to view it");
+        }
+
+        // 6. Check if workspace is suspended
         if (workspace.getSuspended()) {
             log.warn("User {} attempted to access suspended workspace {}", ownerEmail, workspaceId);
             throw new WorkspaceSuspendedException(
@@ -176,7 +184,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
 
         log.info("Workspace found: {}", workspaceId);
 
-        // 5. Convert to response DTO
+        // 7. Convert to response DTO
         return convertToResponseDTO(workspace);
     }
 

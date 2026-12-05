@@ -3,6 +3,7 @@ package com.collabHub.workspace.service;
 import com.collabHub.common.exception.UserAccessDeniedException;
 import com.collabHub.common.exception.UserBannedException;
 import com.collabHub.common.exception.UserNotFoundException;
+import com.collabHub.common.exception.WorkspaceSuspendedException;
 import com.collabHub.user.entity.User;
 import com.collabHub.user.entity.UserStatus;
 import com.collabHub.user.repository.UserRepository;
@@ -37,21 +38,13 @@ public class WorkspaceMemberServiceImpl implements WorkspaceMemberService {
     public WorkspaceMemberDTO addMember(Long workspaceId, AddWorkspaceMemberDTO request, String requesterEmail) {
         log.info("Adding member {} to workspace {}", request.getUserId(), workspaceId);
 
-        // 1. Verify requester exists and is not banned
-        User requester = userRepository.findByEmail(requesterEmail)
-                .orElseThrow(() -> new UserNotFoundException("Requester user not found"));
-
-        if (requester.getDeletedAt() != null) {
-            throw new UserNotFoundException("Requester account is deleted");
-        }
-
-        if (UserStatus.BANNED.equals(requester.getStatus())) {
-            throw new UserBannedException("Your account has been banned");
-        }
+        User requester = findActiveRequester(requesterEmail);
 
         // 2. Find workspace
         Workspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new UserNotFoundException("Workspace not found"));
+
+        ensureWorkspaceIsActive(workspace);
 
         // 3. Check if requester is the owner of the workspace
         if (!workspace.getOwner().getId().equals(requester.getId())) {
@@ -67,18 +60,20 @@ public class WorkspaceMemberServiceImpl implements WorkspaceMemberService {
         if (UserStatus.BANNED.equals(userToAdd.getStatus())) {
             throw new UserBannedException("Cannot add banned user to workspace");
         }
-
-        if (userToAdd.getDeletedAt() != null) {
-            throw new UserNotFoundException("Cannot add deleted user to workspace");
+        if (userToAdd.getDeletedAt() != null || !UserStatus.ACTIVE.equals(userToAdd.getStatus())) {
+            throw new UserNotFoundException("Cannot add an inactive user to the workspace");
         }
 
         // 6. Parse and validate role
         String roleStr = request.getRole() != null ? request.getRole() : "MEMBER";
         WorkspaceRole role;
         try {
-            role = WorkspaceRole.valueOf(roleStr.toUpperCase());
+            role = WorkspaceRole.valueOf(roleStr.trim().toUpperCase());
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Invalid role: " + roleStr);
+        }
+        if (role != WorkspaceRole.MEMBER) {
+            throw new IllegalArgumentException("Workspace owners must be assigned through ownership transfer");
         }
 
         Optional<WorkspaceMember> existingMember =
@@ -120,14 +115,7 @@ public class WorkspaceMemberServiceImpl implements WorkspaceMemberService {
     public List<WorkspaceMemberDTO> getWorkspaceMembers(Long workspaceId, String requesterEmail) {
         log.info("Fetching members for workspace {}", workspaceId);
 
-        // 1. Verify requester exists
-        User requester = userRepository.findByEmail(requesterEmail)
-                .orElseThrow(() -> new UserNotFoundException("Requester user not found"));
-
-        // 1b. Check if requester is banned
-        if (UserStatus.BANNED.equals(requester.getStatus())) {
-            throw new UserBannedException("Your account has been banned. You cannot perform this action.");
-        }
+        User requester = findActiveRequester(requesterEmail);
 
         // 2. Verify workspace exists
         workspaceRepository.findById(workspaceId)
@@ -151,14 +139,7 @@ public class WorkspaceMemberServiceImpl implements WorkspaceMemberService {
     public WorkspaceMemberDTO getMember(Long workspaceId, Long userId, String requesterEmail) {
         log.info("Fetching member {} details in workspace {}", userId, workspaceId);
 
-        // 1. Verify requester exists
-        User requester = userRepository.findByEmail(requesterEmail)
-                .orElseThrow(() -> new UserNotFoundException("Requester user not found"));
-
-        // 1b. Check if requester is banned
-        if (UserStatus.BANNED.equals(requester.getStatus())) {
-            throw new UserBannedException("Your account has been banned. You cannot perform this action.");
-        }
+        User requester = findActiveRequester(requesterEmail);
 
         // 2. Verify workspace exists
         workspaceRepository.findById(workspaceId)
@@ -185,17 +166,12 @@ public class WorkspaceMemberServiceImpl implements WorkspaceMemberService {
 
         log.info("Transferring ownership of workspace {} to user {}", workspaceId, newOwnerUserId);
 
-        // 1. Validate requester
-        User requester = userRepository.findByEmail(requesterEmail)
-                .orElseThrow(() -> new UserNotFoundException("Requester not found"));
-
-        if (UserStatus.BANNED.equals(requester.getStatus())) {
-            throw new UserBannedException("Your account has been banned");
-        }
+        User requester = findActiveRequester(requesterEmail);
 
         // 2. Fetch workspace
         Workspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new UserNotFoundException("Workspace not found"));
+        ensureWorkspaceIsActive(workspace);
 
         // 3. Ensure requester is current owner
         if (!workspace.getOwner().getId().equals(requester.getId())) {
@@ -222,8 +198,14 @@ public class WorkspaceMemberServiceImpl implements WorkspaceMemberService {
                 .findByWorkspaceIdAndUserIdAndRemovedAtIsNull(workspaceId, newOwnerUserId)
                 .orElseThrow(() -> new UserNotFoundException("Target user is not a member of this workspace"));
 
+        if (newOwnerMember.getUser().getDeletedAt() != null
+                || !UserStatus.ACTIVE.equals(newOwnerMember.getUser().getStatus())) {
+            throw new UserNotFoundException("Cannot transfer ownership to an inactive user");
+        }
+
         // 8. If already owner (idempotent check)
-        if (newOwnerMember.getRole() == WorkspaceRole.OWNER) {
+        if (newOwnerMember.getRole() == WorkspaceRole.OWNER
+                && workspace.getOwner().getId().equals(newOwnerMember.getUser().getId())) {
             log.info("User {} is already the owner of workspace {}", newOwnerUserId, workspaceId);
             return convertToDTO(newOwnerMember);
         }
@@ -255,18 +237,12 @@ public class WorkspaceMemberServiceImpl implements WorkspaceMemberService {
     public void removeMember(Long workspaceId, Long userId, String requesterEmail) {
         log.info("Removing member {} from workspace {}", userId, workspaceId);
         
-        //  Verify requester exists
-        User requester = userRepository.findByEmail(requesterEmail)
-                .orElseThrow(() -> new UserNotFoundException("Requester user not found"));
-        
-        //  Check if requester is banned
-        if (UserStatus.BANNED.equals(requester.getStatus())) {
-            throw new UserBannedException("Your account has been banned. You cannot perform this action.");
-        }        
+        User requester = findActiveRequester(requesterEmail);
 
         //  Find workspace
         Workspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new UserNotFoundException("Workspace not found"));
+        ensureWorkspaceIsActive(workspace);
 
         //  Check if requester is the owner of the workspace
         if (!workspace.getOwner().getId().equals(requester.getId())) {
@@ -303,6 +279,24 @@ public class WorkspaceMemberServiceImpl implements WorkspaceMemberService {
     @Override
     public long getMembersCount(Long workspaceId) {
         return memberRepository.countByWorkspaceIdAndRemovedAtIsNull(workspaceId);
+    }
+
+    private User findActiveRequester(String email) {
+        User requester = userRepository.findByEmail(email)
+                .orElseThrow(() -> new UserNotFoundException("Requester user not found"));
+        if (UserStatus.BANNED.equals(requester.getStatus())) {
+            throw new UserBannedException("Your account has been banned. You cannot perform this action.");
+        }
+        if (requester.getDeletedAt() != null || !UserStatus.ACTIVE.equals(requester.getStatus())) {
+            throw new UserNotFoundException("Requester account is inactive");
+        }
+        return requester;
+    }
+
+    private void ensureWorkspaceIsActive(Workspace workspace) {
+        if (workspace.getSuspended()) {
+            throw new WorkspaceSuspendedException("Cannot manage members in a suspended workspace");
+        }
     }
 
     /**
