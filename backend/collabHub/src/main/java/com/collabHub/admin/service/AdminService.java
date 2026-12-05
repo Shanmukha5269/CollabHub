@@ -20,6 +20,9 @@ public interface AdminService {
      */
     UserProfileDTO getUserById(Long userId, String currentUserEmail);
 
+    /** ADMIN ONLY: Promote an active user to platform administrator. */
+    UserProfileDTO promoteUser(Long userId, String currentUserEmail);
+
     /**
      * ADMIN ONLY: Ban/Unban a user
      */

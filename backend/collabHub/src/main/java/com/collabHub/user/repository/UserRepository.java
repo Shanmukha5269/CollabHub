@@ -3,13 +3,16 @@ package com.collabHub.user.repository;
 import com.collabHub.user.entity.User;
 import com.collabHub.user.entity.UserStatus;
 import com.collabHub.user.entity.Role;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<User, Long> {
@@ -54,6 +57,15 @@ public interface UserRepository extends JpaRepository<User, Long> {
      */
     @Query("SELECT COUNT(u) FROM User u WHERE u.role = :role AND u.deletedAt IS NULL")
     Long countByRole(@Param("role") Role role);
+
+    long countByRoleAndStatusAndDeletedAtIsNull(Role role, UserStatus status);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.role = :role AND u.status = :status " +
+            "AND u.deletedAt IS NULL ORDER BY u.id")
+    List<User> findByRoleAndStatusAndDeletedAtIsNullForUpdate(
+            @Param("role") Role role,
+            @Param("status") UserStatus status);
 
     /**
      * Count users registered from a specific date onwards

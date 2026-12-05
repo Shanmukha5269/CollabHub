@@ -53,6 +53,16 @@ public class AdminController {
         return ResponseEntity.ok(user);
     }
 
+    @PutMapping("/users/{id}/promote")
+    public ResponseEntity<UserProfileDTO> promoteUser(@PathVariable Long id) {
+        log.info("Admin promoting user with ID: {}", id);
+
+        String currentUserEmail = SecurityUtil.getCurrentUserEmail();
+        UserProfileDTO user = adminService.promoteUser(id, currentUserEmail);
+
+        return ResponseEntity.ok(user);
+    }
+
 
     @GetMapping("/users/search")
     public ResponseEntity<Page<UserProfileDTO>> searchUsers(

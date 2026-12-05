@@ -9,6 +9,8 @@
 The `admin` module is the platform-operator's toolkit — functionality available only to users with the global `Role.ADMIN`, operating *across* workspace boundaries (unlike every other module, which is scoped to "your" workspaces/channels/projects). It owns:
 
 - **Banning/unbanning users** — a platform-wide account freeze.
+- **Promoting users to platform administrators** — only an existing active administrator can do this.
+- **First-admin provisioning** — an opt-in startup bootstrap configured through environment variables.
 - **Suspending/lifting suspension on workspaces** — a tenant-wide freeze.
 - **Platform statistics** — aggregate counts across all users/workspaces/channels/messages/projects/issues, for an admin dashboard.
 - **Unrestricted visibility** — listing all users, all workspaces, regardless of the caller's own membership.
@@ -36,8 +38,9 @@ private User verifyAdminRole(String email) {
     if (user.getDeletedAt() != null)
         throw new UserNotFoundException("User account is deleted");
 
-    if (!Role.ADMIN.equals(user.getRole()))
-        throw new UserAccessDeniedException("Access denied. Admin privileges required.");
+    if (!UserStatus.ACTIVE.equals(user.getStatus())
+            || !Role.ADMIN.equals(user.getRole()))
+        throw new UserAccessDeniedException("Only active administrators can perform this operation");
 
     return user;
 }
@@ -45,7 +48,24 @@ private User verifyAdminRole(String email) {
 
 **Every single method in `AdminServiceImpl` calls this first, with zero exceptions.** This is the strictest, simplest authorization check anywhere in the codebase — no "or workspace owner", no "or resource creator" escalation paths like the layered `||` checks seen in `channel`/`project`/`sprint`. You are either a platform `ADMIN`, or you get a `403 UserAccessDeniedException` immediately. This reflects the nature of the module: these are platform-operator actions (banning a user, freezing an entire tenant) that should never be delegable to a mere workspace owner, no matter how much authority they hold *within* their own workspace.
 
-Note this helper intentionally does **not** check `UserStatus.BANNED` on the admin themselves — a subtle but sensible omission: if it did, and an admin somehow got banned (e.g. by another admin, or by mistake), they'd be permanently locked out of the one part of the system that could reverse a ban, with no path back in except direct database intervention. As written, a banned admin can still exercise admin powers, including presumably un-banning themselves. This is worth flagging as a deliberate-or-accidental design decision depending on how you read it — either a sensible safety valve, or a gap depending on the intended operational model.
+The helper also requires an active, non-deleted account, so a stale JWT cannot continue to access admin operations after an account is disabled. Admin accounts cannot be banned through the admin API, and the last active admin cannot be soft-deleted. If no active admin remains because of an out-of-band change, the opt-in bootstrap below provides a controlled recovery path.
+
+### First-admin bootstrap and later promotions
+
+Public registration always creates a `USER`. To provision the first administrator, set these environment variables for a controlled startup:
+
+```text
+ADMIN_BOOTSTRAP_ENABLED=true
+ADMIN_BOOTSTRAP_NAME=Platform Admin
+ADMIN_BOOTSTRAP_EMAIL=admin@example.com
+ADMIN_BOOTSTRAP_PASSWORD=<secret of at least 12 characters>
+```
+
+When enabled, startup creates the account if the email is unused. If the email already belongs to an account, the configured password must match that account's existing password before it is promoted and reactivated. If an active administrator already exists, bootstrap makes no changes. Disable/unset the bootstrap variables after initial provisioning; never commit the real password.
+
+Afterward, an active administrator can promote an existing active user with `PUT /api/admin/users/{id}/promote`. Promotion does not accept a role from a public registration request.
+
+The user account deletion flow also prevents removing the last active administrator. It locks active administrator rows while checking the count, so concurrent account deletions cannot both leave the platform without an active admin.
 
 ---
 
@@ -139,6 +159,7 @@ Recall from `01-AUTH-SERVICE.md` §6 that `login()` updates `lastLoginAt` on eve
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/admin/users` | List every user on the platform |
+| `PUT` | `/api/admin/users/{id}/promote` | Promote an existing active user to administrator |
 | `PUT` | `/api/admin/users/{id}/ban` | Ban a user (cannot target another admin) |
 | `PUT` | `/api/admin/users/{id}/unban` | Restore a banned user to `ACTIVE` |
 | `GET` | `/api/admin/workspaces` | List every workspace on the platform |

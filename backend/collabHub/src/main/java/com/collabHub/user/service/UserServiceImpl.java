@@ -2,6 +2,7 @@ package com.collabHub.user.service;
 
 import com.collabHub.common.exception.UserAccessDeniedException;
 import com.collabHub.common.exception.UserAlreadyExistsException;
+import com.collabHub.common.exception.UserBannedException;
 import com.collabHub.common.exception.UserNotFoundException;
 import com.collabHub.user.dto.UserProfileDTO;
 import com.collabHub.user.dto.UserRequestDTO;
@@ -14,6 +15,7 @@ import com.collabHub.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
@@ -70,8 +72,7 @@ public class UserServiceImpl implements UserService {
         }
 
         // Verify permission: USER can only view their own profile, ADMIN can view any
-        User currentUser = userRepository.findByEmail(currentUserEmail)
-                .orElseThrow(() -> new UserNotFoundException("Current user not found"));
+        User currentUser = findActiveCurrentUser(currentUserEmail);
 
         if (!currentUser.getRole().equals(Role.ADMIN) && !currentUser.getId().equals(userId)) {
             throw new UserAccessDeniedException("You don't have permission to view this profile");
@@ -91,8 +92,7 @@ public class UserServiceImpl implements UserService {
         }
 
         // Verify permission: USER can only update their own profile, ADMIN can update any
-        User currentUser = userRepository.findByEmail(currentUserEmail)
-                .orElseThrow(() -> new UserNotFoundException("Current user not found"));
+        User currentUser = findActiveCurrentUser(currentUserEmail);
 
         if (!currentUser.getRole().equals(Role.ADMIN) && !currentUser.getId().equals(userId)) {
             throw new UserAccessDeniedException("You don't have permission to update this profile");
@@ -124,6 +124,7 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
+    @Transactional
     public void deleteUser(Long userId, String currentUserEmail) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UserNotFoundException("User not found"));
@@ -134,11 +135,20 @@ public class UserServiceImpl implements UserService {
         }
 
         // Verify permission: USER can only delete their own account, ADMIN can delete any
-        User currentUser = userRepository.findByEmail(currentUserEmail)
-                .orElseThrow(() -> new UserNotFoundException("Current user not found"));
+        User currentUser = findActiveCurrentUser(currentUserEmail);
 
         if (!currentUser.getRole().equals(Role.ADMIN) && !currentUser.getId().equals(userId)) {
             throw new UserAccessDeniedException("You don't have permission to delete this account");
+        }
+
+        if (Role.ADMIN.equals(user.getRole())
+                && user.getStatus() == UserStatus.ACTIVE) {
+            long activeAdminCount = userRepository
+                    .findByRoleAndStatusAndDeletedAtIsNullForUpdate(Role.ADMIN, UserStatus.ACTIVE)
+                    .size();
+            if (activeAdminCount <= 1) {
+                throw new UserAccessDeniedException("The last active administrator cannot be deleted");
+            }
         }
 
         // Soft delete: mark as INACTIVE and set deletedAt
@@ -158,6 +168,21 @@ public class UserServiceImpl implements UserService {
         }
 
         return convertToProfileDTO(user);
+    }
+
+    private User findActiveCurrentUser(String email) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new UserNotFoundException("Current user not found"));
+        if (user.getDeletedAt() != null) {
+            throw new UserNotFoundException("Current user account is deleted");
+        }
+        if (UserStatus.BANNED.equals(user.getStatus())) {
+            throw new UserBannedException("Your account has been banned");
+        }
+        if (!UserStatus.ACTIVE.equals(user.getStatus())) {
+            throw new UserAccessDeniedException("Your account is not active");
+        }
+        return user;
     }
 
     /**

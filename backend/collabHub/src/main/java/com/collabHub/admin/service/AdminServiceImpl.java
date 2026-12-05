@@ -43,9 +43,11 @@ public class AdminServiceImpl implements AdminService {
         User currentUser = userRepository.findByEmail(currentUserEmail)
                 .orElseThrow(() -> new UserNotFoundException("Current user not found"));
 
-        if (!currentUser.getRole().equals(Role.ADMIN)) {
-            log.warn("Non-admin user {} attempted admin operation", currentUserEmail);
-            throw new UserAccessDeniedException("Only administrators can perform this operation");
+        if (currentUser.getDeletedAt() != null
+                || !UserStatus.ACTIVE.equals(currentUser.getStatus())
+                || !Role.ADMIN.equals(currentUser.getRole())) {
+            log.warn("Inactive or non-admin user {} attempted admin operation", currentUserEmail);
+            throw new UserAccessDeniedException("Only active administrators can perform this operation");
         }
 
         return currentUser;
@@ -90,6 +92,23 @@ public class AdminServiceImpl implements AdminService {
     }
 
     @Override
+    public UserProfileDTO promoteUser(Long userId, String currentUserEmail) {
+        verifyAdminRole(currentUserEmail);
+
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new UserNotFoundException("User not found with ID: " + userId));
+        if (user.getDeletedAt() != null) {
+            throw new UserNotFoundException("User not found");
+        }
+        if (!UserStatus.ACTIVE.equals(user.getStatus())) {
+            throw new UserAccessDeniedException("Only active users can be promoted");
+        }
+
+        user.setRole(Role.ADMIN);
+        return convertToProfileDTO(userRepository.save(user));
+    }
+
+    @Override
     public UserProfileDTO banUser(Long userId, boolean isBanned, String currentUserEmail) {
         log.info("Admin {} attempting to {} user with ID: {}", 
                 currentUserEmail, isBanned ? "ban" : "unban", userId);
@@ -104,6 +123,9 @@ public class AdminServiceImpl implements AdminService {
         // Check if soft deleted
         if (user.getDeletedAt() != null) {
             throw new UserNotFoundException("User not found");
+        }
+        if (isBanned && Role.ADMIN.equals(user.getRole())) {
+            throw new UserAccessDeniedException("Administrators cannot be banned through this endpoint");
         }
 
         // Update status
