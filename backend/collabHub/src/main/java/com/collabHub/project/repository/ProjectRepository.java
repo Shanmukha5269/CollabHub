@@ -21,8 +21,8 @@ public interface ProjectRepository extends JpaRepository<Project, Long> {
     /** Look up a project by its unique key within a workspace (e.g. "COLL" in workspace 5). */
     Optional<Project> findByProjectKeyAndWorkspace(String projectKey, Workspace workspace);
 
-    /** Guard against duplicate keys inside the same workspace before saving. */
-    boolean existsByProjectKeyAndWorkspace(String projectKey, Workspace workspace);
+    /** Guard against duplicate project keys across the application before saving. */
+    boolean existsByProjectKey(String projectKey);
 
     /** Guard against duplicate names inside the same workspace before saving. */
     boolean existsByNameAndWorkspace(String name, Workspace workspace);

@@ -16,6 +16,8 @@ public interface SprintRepository extends JpaRepository<Sprint, Long> {
     /** All sprints for a project, newest first. */
     List<Sprint> findByProjectIdOrderByCreatedAtDesc(Long projectId);
 
+    boolean existsByProjectId(Long projectId);
+
     /**
      * Find the single ACTIVE sprint for a project.
      * Used by the board endpoint and as the guard in startSprint()

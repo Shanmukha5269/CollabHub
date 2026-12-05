@@ -32,7 +32,7 @@ public class ProjectResponseDTO {
     private String workspaceOwnerName;
     private String workspaceOwnerEmail;
 
-    /** Current issue count — derived from issueCounter on the entity. */
+    /** Current number of issue rows in the project. */
     private Integer issueCount;
 
     private LocalDateTime createdAt;

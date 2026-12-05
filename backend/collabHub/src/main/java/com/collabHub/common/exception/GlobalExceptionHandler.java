@@ -15,6 +15,16 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(ProjectHasChildrenException.class)
+    public ResponseEntity<Map<String, Object>> handleProjectHasChildren(ProjectHasChildrenException ex) {
+        log.warn("Project deletion rejected: {}", ex.getMessage());
+        Map<String, Object> response = new HashMap<>();
+        response.put("success", false);
+        response.put("message", ex.getMessage());
+        response.put("status", HttpStatus.CONFLICT.value());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
+    }
+
     @ExceptionHandler(ChannelHasMessagesException.class)
     public ResponseEntity<Map<String, Object>> handleChannelHasMessages(ChannelHasMessagesException ex) {
         log.warn("Channel deletion rejected: {}", ex.getMessage());

@@ -1,5 +1,6 @@
 package com.collabHub.project.service;
 
+import com.collabHub.common.exception.ProjectHasChildrenException;
 import com.collabHub.common.exception.ProjectNotFoundException;
 import com.collabHub.common.exception.UserAccessDeniedException;
 import com.collabHub.common.exception.UserBannedException;
@@ -7,11 +8,13 @@ import com.collabHub.common.exception.UserNotFoundException;
 import com.collabHub.integration.jira.repository.JiraIssueMappingRepository;
 import com.collabHub.integration.jira.repository.JiraProjectMappingRepository;
 import com.collabHub.integration.jira.repository.JiraOutboxEventRepository;
+import com.collabHub.issue.repository.IssueRepository;
 import com.collabHub.project.dto.CreateProjectDTO;
 import com.collabHub.project.dto.ProjectResponseDTO;
 import com.collabHub.project.dto.UpdateProjectDTO;
 import com.collabHub.project.entity.Project;
 import com.collabHub.project.repository.ProjectRepository;
+import com.collabHub.sprint.repository.SprintRepository;
 import com.collabHub.user.entity.User;
 import com.collabHub.user.entity.UserStatus;
 import com.collabHub.user.repository.UserRepository;
@@ -38,6 +41,8 @@ public class ProjectServiceImpl implements ProjectService {
     private final JiraIssueMappingRepository jiraIssueMappingRepository;
     private final JiraProjectMappingRepository jiraProjectMappingRepository;
     private final JiraOutboxEventRepository jiraOutboxEventRepository;
+    private final IssueRepository issueRepository;
+    private final SprintRepository sprintRepository;
 
     // Create
 
@@ -61,10 +66,10 @@ public class ProjectServiceImpl implements ProjectService {
         // 3. Workspace membership check — same pattern as ChannelServiceImpl
         requireWorkspaceMember(workspace.getId(), creator.getId());
 
-        // 4. Uniqueness guards within the workspace
-        if (projectRepository.existsByProjectKeyAndWorkspace(dto.getProjectKey(), workspace)) {
+        // 4. Enforce global project-key and workspace-local project-name uniqueness
+        if (projectRepository.existsByProjectKey(dto.getProjectKey().toUpperCase())) {
             throw new IllegalArgumentException(
-                    "Project key '" + dto.getProjectKey() + "' is already used in this workspace");
+                    "Project key '" + dto.getProjectKey() + "' is already used by another project");
         }
         if (projectRepository.existsByNameAndWorkspace(dto.getName(), workspace)) {
             throw new IllegalArgumentException(
@@ -223,6 +228,7 @@ public class ProjectServiceImpl implements ProjectService {
         if (dto.getLeadId() != null) {
             User newLead = userRepository.findById(dto.getLeadId())
                     .orElseThrow(() -> new UserNotFoundException("Lead user not found with ID: " + dto.getLeadId()));
+            ensureActiveLead(newLead);
             requireWorkspaceMember(project.getWorkspace().getId(), newLead.getId());
             project.setLead(newLead);
         }
@@ -255,6 +261,10 @@ public class ProjectServiceImpl implements ProjectService {
             throw new UserAccessDeniedException("Only the project creator or workspace owner can delete this project");
         }
 
+        if (issueRepository.countByProjectId(projectId) > 0 || sprintRepository.existsByProjectId(projectId)) {
+            throw new ProjectHasChildrenException("Cannot delete a project that contains issues or sprints");
+        }
+
         jiraIssueMappingRepository.deleteByInternalProjectId(projectId);
         jiraOutboxEventRepository.deleteByProjectId(projectId);
         jiraProjectMappingRepository.findByProjectId(projectId).ifPresent(jiraProjectMappingRepository::delete);
@@ -266,11 +276,7 @@ public class ProjectServiceImpl implements ProjectService {
     // Private helpers
     // -------------------------------------------------------------------------
 
-    /**
-     * Find a user by email and enforce the three standard guards:
-     * account exists, not deleted, not banned.
-     * Every service method in the codebase starts with this block.
-     */
+    /** Find a user by email and require an active, non-deleted account. */
     private User findActiveUser(String email) {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new UserNotFoundException("User not found with email: " + email));
@@ -281,6 +287,9 @@ public class ProjectServiceImpl implements ProjectService {
 
         if (UserStatus.BANNED.equals(user.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot perform this action.");
+        }
+        if (!UserStatus.ACTIVE.equals(user.getStatus())) {
+            throw new UserAccessDeniedException("Your account is not active. You cannot perform this action.");
         }
 
         return user;
@@ -332,8 +341,21 @@ public class ProjectServiceImpl implements ProjectService {
         }
         User lead = userRepository.findById(leadId)
                 .orElseThrow(() -> new UserNotFoundException("Lead user not found with ID: " + leadId));
+        ensureActiveLead(lead);
         requireWorkspaceMember(workspace.getId(), lead.getId());
         return lead;
+    }
+
+    private void ensureActiveLead(User lead) {
+        if (lead.getDeletedAt() != null) {
+            throw new UserNotFoundException("Lead user not found");
+        }
+        if (UserStatus.BANNED.equals(lead.getStatus())) {
+            throw new UserBannedException("A banned user cannot be assigned as project lead");
+        }
+        if (!UserStatus.ACTIVE.equals(lead.getStatus())) {
+            throw new UserAccessDeniedException("Only active users can be assigned as project lead");
+        }
     }
 
     /**
@@ -357,7 +379,7 @@ public class ProjectServiceImpl implements ProjectService {
                 .workspaceOwnerId(project.getWorkspace().getOwner().getId())
                 .workspaceOwnerName(project.getWorkspace().getOwner().getName())
                 .workspaceOwnerEmail(project.getWorkspace().getOwner().getEmail())
-                .issueCount(project.getIssueCounter())
+                .issueCount(issueRepository.countByProjectId(project.getId()).intValue())
                 .createdAt(project.getCreatedAt())
                 .updatedAt(project.getUpdatedAt())
                 .build();

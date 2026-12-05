@@ -56,7 +56,7 @@ public class IssueServiceImpl implements IssueService {
         log.info("Creating issue in project: {} by user: {}", projectId, reporterEmail);
 
         User reporter = findActiveUser(reporterEmail);
-        Project project = projectRepository.findById(projectId)
+        Project project = projectRepository.findByIdForUpdate(projectId)
                 .orElseThrow(() -> new ProjectNotFoundException("Project not found with ID: " + projectId));
 
         if (project.getWorkspace().getSuspended()) {
@@ -307,7 +307,7 @@ public class IssueServiceImpl implements IssueService {
     @Transactional
     public IssueResponseDTO importExternalIssue(Long projectId, IssueImportData data, String reporterEmail) {
         User reporter = findActiveUser(reporterEmail);
-        Project project = projectRepository.findById(projectId)
+        Project project = projectRepository.findByIdForUpdate(projectId)
                 .orElseThrow(() -> new ProjectNotFoundException("Project not found with ID: " + projectId));
         if (project.getWorkspace().getSuspended()) {
             throw new WorkspaceSuspendedException("Cannot create issues in a suspended workspace");

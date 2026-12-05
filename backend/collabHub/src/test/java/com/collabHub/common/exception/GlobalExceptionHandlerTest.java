@@ -21,4 +21,16 @@ class GlobalExceptionHandlerTest {
         assertEquals(409, response.getBody().get("status"));
         assertEquals("Channel contains messages", response.getBody().get("message"));
     }
+
+    @Test
+    void projectWithChildrenMapsToConflictResponse() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        ResponseEntity<Map<String, Object>> response = handler.handleProjectHasChildren(
+                new ProjectHasChildrenException("Project contains issues or sprints"));
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals(409, response.getBody().get("status"));
+        assertEquals("Project contains issues or sprints", response.getBody().get("message"));
+    }
 }

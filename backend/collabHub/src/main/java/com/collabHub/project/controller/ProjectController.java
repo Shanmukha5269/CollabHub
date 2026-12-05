@@ -136,7 +136,8 @@ public class ProjectController {
     }
 
     /**
-     * Delete a project and all its issues.
+     * Delete a project only when it has no issues or sprints.
+     * Returns 409 Conflict when project work history exists.
      * Only the project creator or workspace owner may delete.
      *
      * @param id project ID

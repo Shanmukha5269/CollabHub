@@ -29,9 +29,9 @@ public class Project {
 
     /**
      * Short uppercase key used to prefix issue IDs: e.g. "COLL" → COLL-1, COLL-2
-     * Must be unique within the workspace.
+     * Must be unique across the application because issue keys are globally unique.
      */
-    @Column(nullable = false, length = 10)
+    @Column(nullable = false, length = 10, unique = true)
     private String projectKey;
 
     @ManyToOne(fetch = FetchType.LAZY)
