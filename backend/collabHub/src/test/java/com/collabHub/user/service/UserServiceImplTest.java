@@ -7,6 +7,9 @@ import com.collabHub.user.entity.Role;
 import com.collabHub.user.entity.User;
 import com.collabHub.user.entity.UserStatus;
 import com.collabHub.user.repository.UserRepository;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
+import jakarta.validation.ValidatorFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -20,6 +23,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -35,6 +39,36 @@ class UserServiceImplTest {
 
     @InjectMocks
     private UserServiceImpl userService;
+
+    @Test
+    void registrationValidationAllowsOmittedRoleAndRejectsOversizedName() {
+        try (ValidatorFactory factory = Validation.buildDefaultValidatorFactory()) {
+            Validator validator = factory.getValidator();
+            UserRequestDTO requestWithoutRole = UserRequestDTO.builder()
+                    .name("New user")
+                    .email("new@example.com")
+                    .password("password")
+                    .build();
+
+            assertTrue(validator.validate(requestWithoutRole).isEmpty());
+
+            UserRequestDTO requestWithOversizedName = UserRequestDTO.builder()
+                    .name("a".repeat(101))
+                    .email("new@example.com")
+                    .password("password")
+                    .build();
+            assertTrue(validator.validate(requestWithOversizedName).stream()
+                    .anyMatch(violation -> violation.getPropertyPath().toString().equals("name")));
+
+            UserRequestDTO requestWithOversizedEmail = UserRequestDTO.builder()
+                    .name("New user")
+                    .email("a".repeat(243) + "@example.com")
+                    .password("password")
+                    .build();
+            assertTrue(validator.validate(requestWithOversizedEmail).stream()
+                    .anyMatch(violation -> violation.getPropertyPath().toString().equals("email")));
+        }
+    }
 
     @Test
     void registrationAlwaysCreatesRegularUserEvenIfRequestAsksForAdmin() {

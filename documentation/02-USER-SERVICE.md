@@ -152,6 +152,8 @@ public UserResponseDTO registerUser(UserRequestDTO dto) {
 4. **The public registration endpoint always assigns `Role.USER` on the server.** The optional `role` request property remains accepted for compatibility with existing clients, but is ignored; callers cannot grant themselves admin privileges. Admin accounts must be provisioned through a trusted administrative process.
 5. **The response DTO deliberately omits `password`.** Compare the fields on `UserResponseDTO` to `User` — there is no getter/field for the password hash anywhere in the DTO, so it's structurally impossible for `registerUser()` to leak it, even by accident.
 
+Registration requires a name between 2 and 100 characters and an email no longer than 254 characters. Passwords must be at least 5 characters, matching the existing profile-update policy.
+
 ---
 
 ## 6. Profile Read & Update — Authorization Model
@@ -183,7 +185,7 @@ if (updateDTO.getPassword() != null) user.setPassword(passwordEncoder.encode(upd
 if (updateDTO.getBio() != null)      user.setBio(updateDTO.getBio());
 ```
 
-This is a **PATCH-like partial update expressed through PUT** — every field in `UserUpdateDTO` is optional (no `@NotBlank` on `email`, for example), and the service only overwrites a field if the client actually sent a non-null value for it. Omitting a field in the JSON body leaves that column untouched. Two details worth noting:
+The service applies non-null fields, so `email`, `password`, and `bio` can be omitted from the request. However, the controller validates the request DTO and requires a non-blank `name` between 2 and 100 characters for every `PUT`; this is not a fully optional-field update. Two details worth noting:
 
 - **Email uniqueness is re-checked, but only if the email is actually changing** (`!updateDTO.getEmail().equals(user.getEmail())`) — otherwise submitting your own current email back would trip the "already in use" check against yourself.
 - **Password is re-hashed on every update that includes one** — never stored or compared as plaintext at any point in this flow either.
@@ -320,4 +322,4 @@ A: Nothing is removed. Two columns on your existing row are updated: `status` be
 A: No — `findByEmail` in the duplicate-check at registration does not filter out soft-deleted accounts, so the unique email constraint still blocks a second registration with that address. (Note there is a separate, unused repository method `findActiveUserByEmail` that *does* filter by `deletedAt IS NULL`; it isn't wired into the registration duplicate-check today, but its presence hints at where you'd plug in "allow re-registration after soft-delete" behavior if that were a desired feature.)
 
 **Q: Is there anything stopping someone from registering themselves as an `ADMIN`?**
-A: Not in the current implementation — see §5, point 4. This is a known gap worth flagging in a security review.
+A: Yes. Registration always assigns `Role.USER` server-side and ignores the optional role value supplied by a client. Administrators must be provisioned through a trusted administrative process.

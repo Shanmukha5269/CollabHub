@@ -17,6 +17,7 @@ public class UserUpdateDTO {
     private String name;
 
     @Email(message = "Email should be valid")
+    @Size(max = 254, message = "Email must not exceed 254 characters")
     private String email;
 
     @Size(min = 5, message = "Password must be at least 5 characters")
