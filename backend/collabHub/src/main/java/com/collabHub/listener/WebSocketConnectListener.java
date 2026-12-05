@@ -38,7 +38,7 @@ public class WebSocketConnectListener {
     public void handleSubscriptionEvent(SessionSubscribeEvent event) {
         SimpMessageHeaderAccessor accessor = SimpMessageHeaderAccessor.getAccessor(event.getMessage(), SimpMessageHeaderAccessor.class);
         String sessionId = accessor != null ? accessor.getSessionId() : "unknown";
-        String destination = event.getMessage() != null ? event.getMessage().getHeaders().get("destination", String.class) : "unknown";
+        String destination = accessor != null ? accessor.getDestination() : "unknown";
         
         log.info("STOMP Client subscribed: sessionId={}, destination={}", 
                 sessionId, destination);
