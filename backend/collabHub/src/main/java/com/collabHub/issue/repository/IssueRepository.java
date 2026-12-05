@@ -25,6 +25,8 @@ public interface IssueRepository extends JpaRepository<Issue, Long> {
     @Query("SELECT i FROM Issue i WHERE i.project.id = :projectId ORDER BY i.position ASC, i.createdAt DESC")
     Page<Issue> findByProjectIdPaginated(@Param("projectId") Long projectId, Pageable pageable);
 
+    List<Issue> findAllByProjectId(Long projectId);
+
     /**
      * Filter issues by project + status — used for board column queries.
      * e.g. "all IN_PROGRESS issues for project 5"

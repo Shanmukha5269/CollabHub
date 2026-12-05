@@ -4,6 +4,9 @@ import com.collabHub.common.exception.ProjectNotFoundException;
 import com.collabHub.common.exception.UserAccessDeniedException;
 import com.collabHub.common.exception.UserBannedException;
 import com.collabHub.common.exception.UserNotFoundException;
+import com.collabHub.integration.jira.repository.JiraIssueMappingRepository;
+import com.collabHub.integration.jira.repository.JiraProjectMappingRepository;
+import com.collabHub.integration.jira.repository.JiraOutboxEventRepository;
 import com.collabHub.project.dto.CreateProjectDTO;
 import com.collabHub.project.dto.ProjectResponseDTO;
 import com.collabHub.project.dto.UpdateProjectDTO;
@@ -32,6 +35,9 @@ public class ProjectServiceImpl implements ProjectService {
     private final UserRepository userRepository;
     private final WorkspaceRepository workspaceRepository;
     private final WorkspaceMemberRepository workspaceMemberRepository;
+    private final JiraIssueMappingRepository jiraIssueMappingRepository;
+    private final JiraProjectMappingRepository jiraProjectMappingRepository;
+    private final JiraOutboxEventRepository jiraOutboxEventRepository;
 
     // Create
 
@@ -249,6 +255,9 @@ public class ProjectServiceImpl implements ProjectService {
             throw new UserAccessDeniedException("Only the project creator or workspace owner can delete this project");
         }
 
+        jiraIssueMappingRepository.deleteByInternalProjectId(projectId);
+        jiraOutboxEventRepository.deleteByProjectId(projectId);
+        jiraProjectMappingRepository.findByProjectId(projectId).ifPresent(jiraProjectMappingRepository::delete);
         projectRepository.delete(project);
         log.info("Project deleted successfully with ID: {}", projectId);
     }

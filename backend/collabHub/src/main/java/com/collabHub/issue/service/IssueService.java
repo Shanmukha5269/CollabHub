@@ -2,6 +2,7 @@ package com.collabHub.issue.service;
 
 import com.collabHub.issue.dto.CreateIssueDTO;
 import com.collabHub.issue.dto.IssueResponseDTO;
+import com.collabHub.issue.dto.IssueImportData;
 import com.collabHub.issue.dto.UpdateIssueDTO;
 import com.collabHub.issue.dto.UpdateIssueStatusDTO;
 import com.collabHub.issue.entity.IssuePriority;
@@ -33,4 +34,8 @@ public interface IssueService {
     IssueResponseDTO updateIssueStatus(Long issueId, UpdateIssueStatusDTO dto, String userEmail);
 
     void deleteIssue(Long issueId, String userEmail);
+
+    IssueResponseDTO importExternalIssue(Long projectId, IssueImportData data, String reporterEmail);
+
+    IssueResponseDTO updateExternalIssue(Long issueId, Long projectId, IssueImportData data, String userEmail);
 }

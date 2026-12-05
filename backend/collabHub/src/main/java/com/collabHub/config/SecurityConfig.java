@@ -38,6 +38,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/health").permitAll()
                         .requestMatchers("/ws/**").permitAll()
                         .requestMatchers("/api/integrations/slack/events").permitAll()
+                        .requestMatchers("/api/integrations/jira/webhook").permitAll()
                         .requestMatchers("/ws-test.html","/ws-sprint-test.html","/").permitAll()
                         .anyRequest().authenticated()
                 );

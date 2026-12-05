@@ -3,12 +3,16 @@ package com.collabHub.issue.service;
 import com.collabHub.common.exception.*;
 import com.collabHub.issue.dto.CreateIssueDTO;
 import com.collabHub.issue.dto.IssueResponseDTO;
+import com.collabHub.issue.dto.IssueImportData;
 import com.collabHub.issue.dto.UpdateIssueDTO;
 import com.collabHub.issue.dto.UpdateIssueStatusDTO;
 import com.collabHub.issue.entity.Issue;
 import com.collabHub.issue.entity.IssuePriority;
 import com.collabHub.issue.entity.IssueStatus;
 import com.collabHub.issue.entity.IssueType;
+import com.collabHub.issue.event.IssueChangedEvent;
+import com.collabHub.integration.jira.repository.JiraIssueMappingRepository;
+import com.collabHub.integration.jira.repository.JiraOutboxEventRepository;
 import com.collabHub.issue.repository.IssueRepository;
 import com.collabHub.project.entity.Project;
 import com.collabHub.project.repository.ProjectRepository;
@@ -20,6 +24,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,6 +42,9 @@ public class IssueServiceImpl implements IssueService {
 
     private final SimpMessagingTemplate messagingTemplate;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
+    private final JiraIssueMappingRepository jiraIssueMappingRepository;
+    private final JiraOutboxEventRepository jiraOutboxEventRepository;
 
     // -------------------------------------------------------------------------
     // Create
@@ -85,6 +93,7 @@ public class IssueServiceImpl implements IssueService {
         Issue saved = issueRepository.save(issue);
         log.info("Issue created: {} (ID: {})", saved.getIssueKey(), saved.getId());
 
+        publishIssueChanged(saved, IssueChangedEvent.Action.CREATE);
         IssueResponseDTO responseDTO = convertToResponseDTO(saved);
 
         // Broadcast to all subscribers of this project's topic.
@@ -212,6 +221,7 @@ public class IssueServiceImpl implements IssueService {
         Issue saved = issueRepository.save(issue);
         log.info("Issue updated: {}", saved.getIssueKey());
 
+        publishIssueChanged(saved, IssueChangedEvent.Action.UPDATE);
         IssueResponseDTO responseDTO = convertToResponseDTO(saved);
 
         // Broadcast update — same event pattern as ISSUE_CREATED
@@ -241,6 +251,7 @@ public class IssueServiceImpl implements IssueService {
         Issue saved = issueRepository.save(issue);
         log.info("Issue {} status updated to: {}", saved.getIssueKey(), saved.getStatus());
 
+        publishIssueChanged(saved, IssueChangedEvent.Action.STATUS);
         IssueResponseDTO responseDTO = convertToResponseDTO(saved);
 
         // Status change is the most frequent board event — broadcast immediately
@@ -282,12 +293,77 @@ public class IssueServiceImpl implements IssueService {
         Long projectId = issue.getProject().getId();
         String issueKey = issue.getIssueKey();
 
+        jiraOutboxEventRepository.deleteByIssueId(issueId);
+        jiraIssueMappingRepository.deleteByIssueId(issueId);
         issueRepository.delete(issue);
         log.info("Issue deleted: {}", issueId);
 
         // For deletes we broadcast a minimal payload — just the key is enough
         // for the frontend to know which card to remove from the board
         broadcastDeleteEvent(projectId, issueKey);
+    }
+
+    @Override
+    @Transactional
+    public IssueResponseDTO importExternalIssue(Long projectId, IssueImportData data, String reporterEmail) {
+        User reporter = findActiveUser(reporterEmail);
+        Project project = projectRepository.findById(projectId)
+                .orElseThrow(() -> new ProjectNotFoundException("Project not found with ID: " + projectId));
+        if (project.getWorkspace().getSuspended()) {
+            throw new WorkspaceSuspendedException("Cannot create issues in a suspended workspace");
+        }
+        requireWorkspaceMember(project.getWorkspace().getId(), reporter.getId());
+
+        int newCounter = project.getIssueCounter() + 1;
+        project.setIssueCounter(newCounter);
+        projectRepository.save(project);
+
+        long existingCount = issueRepository.countByProjectId(projectId);
+        Issue issue = Issue.builder()
+                .issueKey(project.getProjectKey() + "-" + newCounter)
+                .title(data.title())
+                .description(data.description())
+                .type(data.type())
+                .priority(data.priority())
+                .status(data.status())
+                .project(project)
+                .reporter(reporter)
+                .dueDate(data.dueDate())
+                .position((int) ((existingCount + 1) * 1000))
+                .build();
+        Issue saved = issueRepository.save(issue);
+        IssueResponseDTO response = convertToResponseDTO(saved);
+        broadcastIssueEvent(project.getId(), "ISSUE_CREATED", response);
+        return response;
+    }
+
+    @Override
+    @Transactional
+    public IssueResponseDTO updateExternalIssue(Long issueId, Long projectId, IssueImportData data,
+                                                String userEmail) {
+        User user = findActiveUser(userEmail);
+        Issue issue = issueRepository.findById(issueId)
+                .orElseThrow(() -> new IssueNotFoundException("Issue not found with ID: " + issueId));
+        if (!issue.getProject().getId().equals(projectId)) {
+            throw new UserAccessDeniedException("Jira issue mapping does not match the internal project");
+        }
+        if (issue.getProject().getWorkspace().getSuspended()) {
+            throw new WorkspaceSuspendedException("Cannot update issues in a suspended workspace");
+        }
+        requireWorkspaceMember(issue.getProject().getWorkspace().getId(), user.getId());
+
+        IssueStatus previousStatus = issue.getStatus();
+        issue.setTitle(data.title());
+        issue.setDescription(data.description());
+        issue.setType(data.type());
+        issue.setPriority(data.priority());
+        issue.setStatus(data.status());
+        issue.setDueDate(data.dueDate());
+        Issue saved = issueRepository.save(issue);
+        IssueResponseDTO response = convertToResponseDTO(saved);
+        String event = previousStatus == saved.getStatus() ? "ISSUE_UPDATED" : "ISSUE_STATUS_CHANGED";
+        broadcastIssueEvent(saved.getProject().getId(), event, response);
+        return response;
     }
 
     // -------------------------------------------------------------------------
@@ -350,6 +426,19 @@ public class IssueServiceImpl implements IssueService {
         } catch (Exception e) {
             log.error("Failed to broadcast delete event for issue: {} project: {}", issueKey, projectId, e);
         }
+    }
+
+    private void publishIssueChanged(Issue issue, IssueChangedEvent.Action action) {
+        eventPublisher.publishEvent(new IssueChangedEvent(
+                issue.getId(),
+                issue.getProject().getId(),
+                action,
+                issue.getTitle(),
+                issue.getDescription(),
+                issue.getType(),
+                issue.getPriority(),
+                issue.getStatus(),
+                issue.getDueDate()));
     }
 
     // -------------------------------------------------------------------------
