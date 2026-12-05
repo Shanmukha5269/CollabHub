@@ -1,6 +1,8 @@
 package com.collabHub;
 
 import com.collabHub.auth.security.JwtTokenProvider;
+import com.collabHub.auth.service.AuthService;
+import com.collabHub.common.exception.UserNotFoundException;
 import com.collabHub.issue.dto.IssueImportData;
 import com.collabHub.issue.entity.Issue;
 import com.collabHub.issue.entity.IssuePriority;
@@ -33,12 +35,17 @@ import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 import java.lang.reflect.Type;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.time.LocalDate;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -51,6 +58,9 @@ class CollabHubApplicationTests {
 
 	@MockitoBean
 	private JwtTokenProvider jwtTokenProvider;
+
+	@MockitoBean
+	private AuthService authService;
 
 	@MockitoBean
 	private UserRepository userRepository;
@@ -72,6 +82,23 @@ class CollabHubApplicationTests {
 
 	@Test
 	void contextLoads() {
+	}
+
+	@Test
+	void refreshEndpointIsPublicButRejectsAnInvalidRefreshToken() throws Exception {
+		when(authService.refreshAccessToken("invalid-refresh"))
+				.thenThrow(new UserNotFoundException("Invalid refresh token"));
+		HttpRequest request = HttpRequest.newBuilder()
+				.uri(URI.create("http://localhost:" + port + "/api/auth/refresh"))
+				.header("Content-Type", "application/json")
+				.POST(HttpRequest.BodyPublishers.ofString("{\"refreshToken\":\"invalid-refresh\"}"))
+				.build();
+
+		HttpResponse<String> response = HttpClient.newHttpClient()
+				.send(request, HttpResponse.BodyHandlers.ofString());
+
+		assertEquals(401, response.statusCode());
+		assertTrue(response.body().contains("Invalid or expired refresh token"));
 	}
 
 	@Test

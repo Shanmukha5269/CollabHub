@@ -16,6 +16,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -53,6 +54,40 @@ class AuthServiceImplTest {
                 .status(UserStatus.ACTIVE)
                 .deletedAt(LocalDateTime.now())
                 .build());
+    }
+
+    @Test
+    void refreshTokenIssuesAnAccessTokenForAnActiveUser() {
+        User user = User.builder().email("active@example.com").password("encoded")
+                .status(UserStatus.ACTIVE).build();
+        when(jwtTokenProvider.validateRefreshToken("refresh")).thenReturn(true);
+        when(jwtTokenProvider.getEmailFromToken("refresh")).thenReturn(user.getEmail());
+        when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(jwtTokenProvider.generateTokenFromEmail(user.getEmail())).thenReturn("access");
+
+        assertEquals("access", authService.refreshAccessToken("refresh"));
+    }
+
+    @Test
+    void accessTokenCannotBeUsedToRefresh() {
+        when(jwtTokenProvider.validateRefreshToken("access")).thenReturn(false);
+
+        assertThrows(UserNotFoundException.class, () -> authService.refreshAccessToken("access"));
+
+        verify(userRepository, never()).findByEmail("active@example.com");
+    }
+
+    @Test
+    void bannedUserCannotRefreshTokens() {
+        User user = User.builder().email("banned@example.com").password("encoded")
+                .status(UserStatus.BANNED).build();
+        when(jwtTokenProvider.validateRefreshToken("refresh")).thenReturn(true);
+        when(jwtTokenProvider.getEmailFromToken("refresh")).thenReturn(user.getEmail());
+        when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+
+        assertThrows(UserNotFoundException.class, () -> authService.refreshAccessToken("refresh"));
+
+        verify(jwtTokenProvider, never()).generateTokenFromEmail(user.getEmail());
     }
 
     private void assertAccountCannotLogin(User user) {

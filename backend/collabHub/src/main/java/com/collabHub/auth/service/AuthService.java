@@ -11,6 +11,8 @@ public interface AuthService {
 
     LoginResponseDTO login(LoginRequestDTO loginRequestDTO);
 
+    String refreshAccessToken(String refreshToken);
+
     boolean validateToken(String token);
 
     String getEmailFromToken(String token);

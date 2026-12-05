@@ -72,6 +72,22 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    public String refreshAccessToken(String refreshToken) {
+        if (!jwtTokenProvider.validateRefreshToken(refreshToken)) {
+            throw new UserNotFoundException("Invalid refresh token");
+        }
+
+        String email = jwtTokenProvider.getEmailFromToken(refreshToken);
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new UserNotFoundException("Invalid refresh token"));
+        if (user.getDeletedAt() != null || !UserStatus.ACTIVE.equals(user.getStatus())) {
+            throw new UserNotFoundException("Invalid refresh token");
+        }
+
+        return jwtTokenProvider.generateTokenFromEmail(user.getEmail());
+    }
+
+    @Override
     public boolean validateToken(String token) {
         return jwtTokenProvider.validateToken(token);
     }

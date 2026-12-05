@@ -17,6 +17,10 @@ import java.util.Date;
 @Component
 public class JwtTokenProvider {
 
+    private static final String TOKEN_TYPE_CLAIM = "token_type";
+    private static final String ACCESS_TOKEN = "access";
+    private static final String REFRESH_TOKEN = "refresh";
+
     @Value("${app.jwt.secret}")
     private String jwtSecret;
 
@@ -29,43 +33,35 @@ public class JwtTokenProvider {
     // Generate JWT token for username
 
     public String generateToken(Authentication authentication) {
-        String username = authentication.getName();
-        Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + jwtExpirationMs);
-
-        return Jwts.builder()
-                .setSubject(username)
-                .setIssuedAt(now)
-                .setExpiration(expiryDate)
-                .signWith(getSigningKey(), SignatureAlgorithm.HS512)
-                .compact();
+        return generateToken(authentication.getName());
     }
 
 
     // Generate JWT token from email (for login endpoint)
 
     public String generateTokenFromEmail(String email) {
-        Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + jwtExpirationMs);
-
-        return Jwts.builder()
-                .setSubject(email)
-                .setIssuedAt(now)
-                .setExpiration(expiryDate)
-                .signWith(getSigningKey(), SignatureAlgorithm.HS512)
-                .compact();
+        return generateToken(email);
     }
 
      // Generate refresh token
 
     public String generateRefreshToken(String email) {
+        return buildToken(email, refreshTokenExpirationMs, REFRESH_TOKEN);
+    }
+
+    private String generateToken(String email) {
+        return buildToken(email, jwtExpirationMs, ACCESS_TOKEN);
+    }
+
+    private String buildToken(String email, long expirationMs, String tokenType) {
         Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + refreshTokenExpirationMs);
+        Date expiryDate = new Date(now.getTime() + expirationMs);
 
         return Jwts.builder()
                 .setSubject(email)
                 .setIssuedAt(now)
                 .setExpiration(expiryDate)
+                .claim(TOKEN_TYPE_CLAIM, tokenType)
                 .signWith(getSigningKey(), SignatureAlgorithm.HS512)
                 .compact();
     }
@@ -76,16 +72,21 @@ public class JwtTokenProvider {
     }
 
     public boolean validateToken(String token) {
+        return validateTokenType(token, ACCESS_TOKEN);
+    }
+
+    public boolean validateRefreshToken(String token) {
+        return validateTokenType(token, REFRESH_TOKEN);
+    }
+
+    private boolean validateTokenType(String token, String expectedType) {
         try {
-            Jwts.parserBuilder()
-                    .setSigningKey(getSigningKey())
-                    .build()
-                    .parseClaimsJws(token);
-            return true;
+            Claims claims = getAllClaimsFromToken(token);
+            return expectedType.equals(claims.get(TOKEN_TYPE_CLAIM, String.class));
         } catch (Exception ex) {
-            log.error("Invalid token: {}", ex.getMessage());
+            log.debug("Token validation failed: {}", ex.getMessage());
+            return false;
         }
-        return false;
     }
 
     private Claims getAllClaimsFromToken(String token) {

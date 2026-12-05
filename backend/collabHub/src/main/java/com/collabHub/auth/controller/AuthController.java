@@ -1,8 +1,10 @@
 package com.collabHub.auth.controller;
 
 import com.collabHub.auth.dto.AuthResponseDTO;
+import com.collabHub.auth.dto.AccessTokenResponseDTO;
 import com.collabHub.auth.dto.LoginRequestDTO;
 import com.collabHub.auth.dto.LoginResponseDTO;
+import com.collabHub.auth.dto.RefreshTokenRequestDTO;
 import com.collabHub.auth.service.AuthService;
 import com.collabHub.common.exception.UserNotFoundException;
 import jakarta.validation.Valid;
@@ -17,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Auth Controller
- * Handles authentication endpoints (login, logout, etc.)
+ * Handles login and access-token refresh endpoints
  */
 @Slf4j
 @RestController
@@ -47,13 +49,34 @@ public class AuthController {
         } catch (UserNotFoundException ex) {
             log.warn("Login rejected for email: {}", loginRequestDTO.getEmail());
             
-            AuthResponseDTO errorResponse = AuthResponseDTO.builder()
-                    .success(false)
-                    .message("Invalid email or password")
-                    .status(HttpStatus.UNAUTHORIZED.value())
-                    .build();
-
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(errorResponse);
+            return unauthorized("Invalid email or password");
         }
+    }
+
+    @PostMapping("/refresh")
+    public ResponseEntity<AuthResponseDTO> refresh(
+            @Valid @RequestBody RefreshTokenRequestDTO refreshTokenRequestDTO) {
+        try {
+            String token = authService.refreshAccessToken(refreshTokenRequestDTO.getRefreshToken());
+            AuthResponseDTO response = AuthResponseDTO.builder()
+                    .success(true)
+                    .message("Token refreshed successfully")
+                    .data(AccessTokenResponseDTO.builder().token(token).build())
+                    .status(HttpStatus.OK.value())
+                    .build();
+            return ResponseEntity.ok(response);
+        } catch (UserNotFoundException ex) {
+            log.warn("Token refresh rejected");
+            return unauthorized("Invalid or expired refresh token");
+        }
+    }
+
+    private ResponseEntity<AuthResponseDTO> unauthorized(String message) {
+        AuthResponseDTO errorResponse = AuthResponseDTO.builder()
+                .success(false)
+                .message(message)
+                .status(HttpStatus.UNAUTHORIZED.value())
+                .build();
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(errorResponse);
     }
 }

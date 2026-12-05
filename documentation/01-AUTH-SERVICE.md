@@ -18,10 +18,12 @@ The `auth` module answers exactly one question on every request: **"who is makin
 ```
 auth/
  ├── controller/
- │    └── AuthController.java        → POST /api/auth/login
+ │    └── AuthController.java        → POST /api/auth/login, /api/auth/refresh
  ├── dto/
  │    ├── LoginRequestDTO.java        → { email, password }
  │    ├── LoginResponseDTO.java       → { token, refreshToken, user{...} }
+ │    ├── RefreshTokenRequestDTO.java → { refreshToken }
+ │    ├── AccessTokenResponseDTO.java → { token }
  │    └── AuthResponseDTO.java        → generic envelope { success, message, data, status }
  ├── security/
  │    ├── JwtTokenProvider.java       → creates & validates JWTs
@@ -91,11 +93,12 @@ Note `${JWT_KEY}` — this is itself a placeholder resolved from an environment 
 | Method | Purpose |
 |---|---|
 | `generateTokenFromEmail(email)` | Builds a signed JWT with `subject = email`, `issuedAt = now`, `expiration = now + 24h`. Used at login time. |
-| `generateRefreshToken(email)` | Same shape, but expires in 7 days instead of 24 hours. |
+| `generateRefreshToken(email)` | Creates a token marked `token_type=refresh`; it expires in 7 days. |
 | `generateToken(Authentication)` | An alternate entry point that pulls the username off a Spring Security `Authentication` object — present for completeness/future use with Spring's built-in auth providers, though the actual login flow uses `generateTokenFromEmail` directly. |
-| `validateToken(token)` | Attempts to parse the JWT with the signing key; returns `true` if it parses cleanly (valid signature *and* not expired — `jjwt`'s parser throws `ExpiredJwtException` automatically for expired tokens, which is caught here), `false` otherwise. |
+| `validateToken(token)` | Validates signature, expiry, and `token_type=access`; refresh tokens are rejected by HTTP and STOMP authentication. |
+| `validateRefreshToken(token)` | Validates signature, expiry, and `token_type=refresh`; used only by the refresh endpoint. |
 | `getEmailFromToken(token)` | Parses the token's claims and returns the `subject` (the email) — this is how the filter learns "who" a valid token belongs to. |
-| `isTokenExpired(token)` | Separately checks just the expiry claim; not currently called by the main auth flow but available for finer-grained checks (e.g. distinguishing "expired" from "invalid" in a future refresh-token endpoint). |
+| `isTokenExpired(token)` | Separately checks just the expiry claim; available for diagnostics but not required by the current validation flow. |
 
 ```java
 private SecretKey getSigningKey() {
@@ -109,9 +112,10 @@ Every sign/verify operation derives the same `SecretKey` object from the same co
 ### Access token vs. refresh token — why two tokens?
 
 - The **access token** (24h) is what's sent on every API request in the `Authorization: Bearer <token>` header. Short-lived by design: if it leaks, the exposure window is small.
-- The **refresh token** (7 days) is returned once at login and is meant to be exchanged later for a new access token *without* forcing the user to log in with their password again, once that flow is implemented on the client side.
-
-**Important, honest caveat for a code reviewer:** as of this codebase, there is **no `/api/auth/refresh` endpoint** — the refresh token is generated and returned by `login()`, but nothing consumes it yet. This is a partially-implemented feature; a natural next step for the project would be adding a refresh endpoint that accepts a refresh token and returns a new access token.
+- The **refresh token** (7 days) is returned at login and exchanged at `POST /api/auth/refresh` for a new access token.
+- Tokens carry a `token_type` claim, so a refresh token cannot be used as an API or WebSocket access token, and an access token cannot be used at the refresh endpoint.
+- Refresh checks that the account still exists, is active, and is not soft-deleted. It returns a new access token and keeps the existing refresh token valid until its expiry; refresh-token rotation and server-side revocation are not implemented.
+- Both token types were changed to carry a purpose claim. Tokens issued before this change must be reissued by logging in again.
 
 ---
 
@@ -157,7 +161,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 **What it does, step by step:**
 
 1. Reads the `Authorization` header, strips the `"Bearer "` prefix, leaving the raw token string.
-2. If a token was present *and* `validateToken()` says it's cryptographically valid and unexpired, it extracts the email.
+2. If a token was present *and* `validateToken()` says it is a valid, unexpired access token, it extracts the email. Refresh tokens are not accepted here.
 3. Builds a `UsernamePasswordAuthenticationToken(email, null, new ArrayList<>())`. Reading this constructor call carefully:
    - **Principal = `email`** — this is the identity Spring Security will remember as "the current user" for the rest of the request. This is exactly the string `SecurityUtil.getCurrentUserEmail()` (used throughout every controller) later reads back out.
    - **Credentials = `null`** — no password is carried forward; we already proved identity via the JWT signature, so there's nothing left to "credential-check" downstream.
@@ -227,9 +231,11 @@ Step by step:
 
 Login rejects any account that is not active or is soft-deleted before issuing tokens. The response deliberately does not reveal whether the email exists or why the account is unavailable.
 
+`POST /api/auth/refresh` is public at the HTTP security layer because it authenticates using the refresh token in the request body rather than an access token. The service validates the refresh token's signature, expiry, and purpose, then rechecks the account's status before returning a new access token. Invalid, expired, or unusable refresh tokens receive `401 Unauthorized`.
+
 ---
 
-## 7. `AuthController` — the one endpoint
+## 7. `AuthController` — login and refresh endpoints
 
 ```java
 @RestController
@@ -341,7 +347,7 @@ sequenceDiagram
 A: The cryptographic signature on the JWT, verified with the server's secret key (`app.jwt.secret`) inside `JwtTokenProvider.validateToken()`. No database round-trip is needed to authenticate — only to look up the actual `User` row later once business logic needs more than just the email (e.g. checking ban status).
 
 **Q: Why does `login()` return two tokens instead of one?**
-A: Short-lived access token (24h) for regular API calls to limit exposure if leaked; longer-lived refresh token (7d) intended to let the client obtain a new access token without re-entering credentials. (Note: the refresh flow's consuming endpoint isn't implemented yet — see §4.)
+A: The 24-hour access token authenticates API and WebSocket requests. The 7-day refresh token is exchanged at `POST /api/auth/refresh` for a new access token and is not accepted as a bearer token for normal requests.
 
 **Q: If I forge a JWT with someone else's email but I don't know the signing secret, will it work?**
 A: No. `validateToken()` will fail signature verification and the filter will leave the security context empty, so the request will be treated as unauthenticated.
@@ -349,8 +355,8 @@ A: No. `validateToken()` will fail signature verification and the filter will le
 **Q: Where is role-based access control (e.g. "only admins can do X") enforced?**
 A: Not in the JWT filter (its `authorities` list is always empty) and not via `@PreAuthorize`. It's enforced manually, deeper in each service method, by comparing `User.role` fetched fresh from the database (see the Admin service doc's `verifyAdminRole()` for a canonical example).
 
-**Q: What happens if a banned user logs in?**
-A: Login succeeds (a valid JWT is issued) because `login()` doesn't check `UserStatus`. The very next action they attempt against any other endpoint will fail with `403 UserBannedException`, because every other service method's guard block re-checks `UserStatus.BANNED` against a fresh database read.
+**Q: What happens if a banned user logs in or attempts to refresh?**
+A: Both operations are rejected with a generic authentication failure. Refresh also checks current account status, so a refresh token issued before the account was banned cannot produce a new access token.
 
 **Q: Is the WebSocket connection itself authenticated by this filter?**
 A: The initial WebSocket HTTP handshake (`/ws/**`) is explicitly `permitAll()` in `SecurityConfig` and bypasses this filter's enforcement. Real-time messages are actually sent via a normal authenticated REST `POST`, which then gets broadcast over the already-open socket — see `05-MESSAGE-AND-REALTIME-SERVICE.md` for the full explanation of why it's designed this way.
