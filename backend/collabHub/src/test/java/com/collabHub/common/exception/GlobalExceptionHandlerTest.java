@@ -33,4 +33,16 @@ class GlobalExceptionHandlerTest {
         assertEquals(409, response.getBody().get("status"));
         assertEquals("Project contains issues or sprints", response.getBody().get("message"));
     }
+
+    @Test
+    void missingUserMapsToNotFoundResponse() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        ResponseEntity<Map<String, Object>> response =
+                handler.handleUserNotFound(new UserNotFoundException("User not found"));
+
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertEquals(404, response.getBody().get("status"));
+        assertEquals("User not found", response.getBody().get("message"));
+    }
 }
