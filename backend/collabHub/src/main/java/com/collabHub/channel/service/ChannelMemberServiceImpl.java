@@ -47,6 +47,7 @@ public class ChannelMemberServiceImpl implements ChannelMemberService {
         if (UserStatus.BANNED.equals(currentUser.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot perform this action.");
         }
+        ensureActiveUser(currentUser);
 
         // 2. Find and validate the channel
         Channel channel = channelRepository.findById(channelId)
@@ -72,6 +73,9 @@ public class ChannelMemberServiceImpl implements ChannelMemberService {
 
         if (UserStatus.BANNED.equals(userToAdd.getStatus())) {
             throw new UserBannedException("Cannot add banned user to channel");
+        }
+        if (!UserStatus.ACTIVE.equals(userToAdd.getStatus())) {
+            throw new UserAccessDeniedException("Cannot add inactive user to channel");
         }
 
         // 6. Check if user is a member of the workspace
@@ -111,6 +115,7 @@ public class ChannelMemberServiceImpl implements ChannelMemberService {
         if (UserStatus.BANNED.equals(currentUser.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot perform this action.");
         }
+        ensureActiveUser(currentUser);
 
         // 2. Find and validate the channel
         Channel channel = channelRepository.findById(channelId)
@@ -162,6 +167,7 @@ public class ChannelMemberServiceImpl implements ChannelMemberService {
         if (UserStatus.BANNED.equals(user.getStatus())) {
             throw new UserBannedException("Your account has been banned");
         }
+        ensureActiveUser(user);
 
         // 2. Find and validate the channel
         Channel channel = channelRepository.findById(channelId)
@@ -207,6 +213,12 @@ public class ChannelMemberServiceImpl implements ChannelMemberService {
         }
 
         return false;
+    }
+
+    private void ensureActiveUser(User user) {
+        if (!UserStatus.ACTIVE.equals(user.getStatus())) {
+            throw new UserAccessDeniedException("Your account is not active. You cannot access channels.");
+        }
     }
 
     /**

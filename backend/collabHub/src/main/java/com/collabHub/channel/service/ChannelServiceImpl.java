@@ -5,11 +5,13 @@ import com.collabHub.channel.dto.CreateChannelDTO;
 import com.collabHub.channel.dto.UpdateChannelDTO;
 import com.collabHub.channel.entity.Channel;
 import com.collabHub.channel.repository.ChannelRepository;
+import com.collabHub.common.exception.ChannelHasMessagesException;
 import com.collabHub.integration.slack.repository.SlackChannelMappingRepository;
 import com.collabHub.integration.slack.repository.SlackMessageMappingRepository;
 import com.collabHub.common.exception.UserAccessDeniedException;
 import com.collabHub.common.exception.UserBannedException;
 import com.collabHub.common.exception.UserNotFoundException;
+import com.collabHub.message.repository.MessageRepository;
 import com.collabHub.user.entity.User;
 import com.collabHub.user.entity.UserStatus;
 import com.collabHub.user.repository.UserRepository;
@@ -31,6 +33,7 @@ import java.util.stream.Collectors;
 public class ChannelServiceImpl implements ChannelService {
 
     private final ChannelRepository channelRepository;
+    private final MessageRepository messageRepository;
     private final UserRepository userRepository;
     private final WorkspaceRepository workspaceRepository;
     private final WorkspaceMemberRepository workspaceMemberRepository;
@@ -54,6 +57,7 @@ public class ChannelServiceImpl implements ChannelService {
         if (UserStatus.BANNED.equals(creator.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot perform this action.");
         }
+        ensureActiveUser(creator);
 
         // 2. Find and validate the workspace
         Workspace workspace = workspaceRepository.findById(createChannelDTO.getWorkspaceId())
@@ -110,6 +114,7 @@ public class ChannelServiceImpl implements ChannelService {
         if (UserStatus.BANNED.equals(user.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot access channels.");
         }
+        ensureActiveUser(user);
 
         // 2. Find the channel
         Channel channel = channelRepository.findById(channelId)
@@ -136,6 +141,7 @@ public class ChannelServiceImpl implements ChannelService {
         if (UserStatus.BANNED.equals(user.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot access channels.");
         }
+        ensureActiveUser(user);
 
         // 2. Get all workspaces where the user is a member (not removed)
         List<Workspace> userWorkspaces = workspaceMemberRepository
@@ -188,6 +194,7 @@ public class ChannelServiceImpl implements ChannelService {
         if (UserStatus.BANNED.equals(user.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot access channels.");
         }
+        ensureActiveUser(user);
 
         // 2. Check if user is a member of the workspace
         boolean isMember = workspaceMemberRepository
@@ -240,6 +247,7 @@ public class ChannelServiceImpl implements ChannelService {
         if (UserStatus.BANNED.equals(user.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot perform this action.");
         }
+        ensureActiveUser(user);
 
         // 2. Find the channel
         Channel channel = channelRepository.findById(channelId)
@@ -295,6 +303,7 @@ public class ChannelServiceImpl implements ChannelService {
         if (UserStatus.BANNED.equals(user.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot perform this action.");
         }
+        ensureActiveUser(user);
 
         // 2. Find the channel
         Channel channel = channelRepository.findById(channelId)
@@ -308,6 +317,10 @@ public class ChannelServiceImpl implements ChannelService {
         // 4. Check if user can delete the channel (channel creator or workspace owner)
         if (!isChannelOwner(channel, user)) {
             throw new UserAccessDeniedException("Only the channel creator or workspace owner can delete the channel");
+        }
+
+        if (messageRepository.countByChannelId(channelId) > 0) {
+            throw new ChannelHasMessagesException("Cannot delete a channel that contains messages");
         }
 
         slackChannelMappingRepository.findByChannelId(channelId).ifPresent(mapping -> {
@@ -328,6 +341,7 @@ public class ChannelServiceImpl implements ChannelService {
         if (UserStatus.BANNED.equals(user.getStatus())) {
             throw new UserBannedException("Your account has been banned. You cannot access channels.");
         }
+        ensureActiveUser(user);
 
         // Check if workspace is suspended
         if (channel.getWorkspace().getSuspended()) {
@@ -369,6 +383,12 @@ public class ChannelServiceImpl implements ChannelService {
         }
 
         return false;
+    }
+
+    private void ensureActiveUser(User user) {
+        if (!UserStatus.ACTIVE.equals(user.getStatus())) {
+            throw new UserAccessDeniedException("Your account is not active. You cannot access channels.");
+        }
     }
 
     private ChannelResponseDTO convertToResponseDTO(Channel channel) {

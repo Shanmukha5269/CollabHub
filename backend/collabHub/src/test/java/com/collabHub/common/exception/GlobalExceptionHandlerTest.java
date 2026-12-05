@@ -1,0 +1,24 @@
+package com.collabHub.common.exception;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class GlobalExceptionHandlerTest {
+
+    @Test
+    void channelWithMessagesMapsToConflictResponse() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        ResponseEntity<Map<String, Object>> response = handler.handleChannelHasMessages(
+                new ChannelHasMessagesException("Channel contains messages"));
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals(409, response.getBody().get("status"));
+        assertEquals("Channel contains messages", response.getBody().get("message"));
+    }
+}
