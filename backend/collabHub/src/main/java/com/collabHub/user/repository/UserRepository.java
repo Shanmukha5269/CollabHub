@@ -52,11 +52,17 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("SELECT COUNT(u) FROM User u WHERE u.status = :status AND u.deletedAt IS NULL")
     Long countByStatus(@Param("status") UserStatus status);
 
+    @Query("SELECT COUNT(u) FROM User u WHERE u.status = :status")
+    Long countByStatusIncludingDeleted(@Param("status") UserStatus status);
+
     /**
      * Count users by role (not soft deleted)
      */
     @Query("SELECT COUNT(u) FROM User u WHERE u.role = :role AND u.deletedAt IS NULL")
     Long countByRole(@Param("role") Role role);
+
+    @Query("SELECT COUNT(u) FROM User u WHERE u.role = :role")
+    Long countByRoleIncludingDeleted(@Param("role") Role role);
 
     long countByRoleAndStatusAndDeletedAtIsNull(Role role, UserStatus status);
 

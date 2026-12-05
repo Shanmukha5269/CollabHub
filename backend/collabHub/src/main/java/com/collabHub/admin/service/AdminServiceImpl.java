@@ -152,12 +152,12 @@ public class AdminServiceImpl implements AdminService {
         LocalDateTime sevenDaysAgo = LocalDateTime.now().minusDays(7);
 
         // Calculate statistics using repository queries
-        Long totalUsers = userRepository.countActiveUsers();
-        Long activeUsers = userRepository.countByStatus(UserStatus.ACTIVE);
-        Long inactiveUsers = userRepository.countByStatus(UserStatus.INACTIVE);
-        Long bannedUsers = userRepository.countByStatus(UserStatus.BANNED);
-        Long adminCount = userRepository.countByRole(Role.ADMIN);
-        Long regularUserCount = userRepository.countByRole(Role.USER);
+        Long totalUsers = userRepository.count();
+        Long activeUsers = userRepository.countByStatusIncludingDeleted(UserStatus.ACTIVE);
+        Long inactiveUsers = userRepository.countByStatusIncludingDeleted(UserStatus.INACTIVE);
+        Long bannedUsers = userRepository.countByStatusIncludingDeleted(UserStatus.BANNED);
+        Long adminCount = userRepository.countByRoleIncludingDeleted(Role.ADMIN);
+        Long regularUserCount = userRepository.countByRoleIncludingDeleted(Role.USER);
         Long newUsersThisMonth = userRepository.countNewUsersThisMonth();
         Long newUsersThisWeek = userRepository.countNewUsersThisWeek(sevenDaysAgo);
         Long usersActiveThisWeek = userRepository.countUsersActiveAfter(sevenDaysAgo);

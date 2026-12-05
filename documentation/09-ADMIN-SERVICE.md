@@ -12,19 +12,25 @@ The `admin` module is the platform-operator's toolkit — functionality availabl
 - **Promoting users to platform administrators** — only an existing active administrator can do this.
 - **First-admin provisioning** — an opt-in startup bootstrap configured through environment variables.
 - **Suspending/lifting suspension on workspaces** — a tenant-wide freeze.
-- **Platform statistics** — aggregate counts across all users/workspaces/channels/messages/projects/issues, for an admin dashboard.
-- **Unrestricted visibility** — listing all users, all workspaces, regardless of the caller's own membership.
+- **Platform statistics** — aggregate user and workspace counts for an admin dashboard.
+- **Unrestricted visibility** — listing non-deleted users and all workspaces, regardless of the caller's own membership.
 
 ## 2. Package Structure
 
 ```
 admin/
  ├── controller/AdminController.java
- ├── dto/  AdminUserResponseDTO, AdminWorkspaceResponseDTO, PlatformStatsDTO, BanUserDTO, SuspendWorkspaceDTO, ...
- └── service/ AdminService.java / AdminServiceImpl.java
+ ├── dto/
+ │    ├── AdminStatisticsDTO.java
+ │    ├── WorkspaceStatisticsDTO.java
+ │    └── SuspendWorkspaceRequestDTO.java
+ └── service/
+      ├── AdminService.java
+      ├── AdminServiceImpl.java
+      └── AdminBootstrap.java
 ```
 
-Notice: **no `entity/` or `repository/` package.** This module deliberately owns no entities of its own — it operates entirely on entities defined in *other* modules (`User` from `user`, `Workspace` from `workspace`, plus read-only counts from `channel`, `message`, `project`, `issue` repositories). This is a clean illustration of the "package by feature" philosophy (overview §3) still allowing a feature to be primarily about *orchestrating across* other features rather than owning new data of its own.
+Notice: **no `entity/` or `repository/` package.** This module owns no entities of its own; it operates on `User` and `Workspace` entities and their repositories, and delegates workspace listing/DTO conversion to `WorkspaceService`.
 
 ---
 
@@ -72,17 +78,17 @@ The user account deletion flow also prevents removing the last active administra
 ## 4. Banning & Unbanning Users
 
 ```java
-public AdminUserResponseDTO banUser(Long userId, BanUserDTO dto, String adminEmail) {
+public UserProfileDTO banUser(Long userId, boolean isBanned, String adminEmail) {
     verifyAdminRole(adminEmail);
 
     User user = userRepository.findById(userId).orElseThrow(...);
 
-    if (Role.ADMIN.equals(user.getRole()))
-        throw new UserAccessDeniedException("Cannot ban another admin");
+    if (isBanned && Role.ADMIN.equals(user.getRole()))
+        throw new UserAccessDeniedException("Administrators cannot be banned through this endpoint");
 
-    user.setStatus(UserStatus.BANNED);
+    user.setStatus(isBanned ? UserStatus.BANNED : UserStatus.ACTIVE);
     userRepository.save(user);
-    return convertToAdminDTO(user);
+    return convertToProfileDTO(user);
 }
 ```
 
@@ -90,67 +96,35 @@ public AdminUserResponseDTO banUser(Long userId, BanUserDTO dto, String adminEma
 
 Notice banning **does not check anything about the target's current sessions or JWTs** — a banned user's existing, still-unexpired JWT remains cryptographically valid (see `01-AUTH-SERVICE.md` §6, "no explicit ban check inside `login()`"). What actually stops them is that *every other module's guard block* (overview §4) re-checks `UserStatus` against the database on every request, so the ban takes effect on their very next action, even without invalidating any already-issued token.
 
-`unbanUser()` is the mirror operation — sets `status` back to `ACTIVE`, with the same admin-role gate, and no special restriction (an admin can unban anyone, including someone another admin banned).
+`unbanUser()` is exposed as `PUT /api/admin/users/{id}/unban`; it sets the target's status back to `ACTIVE`, with the same admin-role gate. Deleted accounts are not eligible for unban.
 
 ---
 
 ## 5. Suspending & Lifting Suspension on Workspaces
 
-```java
-public AdminWorkspaceResponseDTO suspendWorkspace(Long workspaceId, SuspendWorkspaceDTO dto, String adminEmail) {
-    verifyAdminRole(adminEmail);
-    Workspace workspace = workspaceRepository.findById(workspaceId).orElseThrow(...);
+The `PUT /api/admin/workspaces/{workspaceId}/suspend` request requires a non-blank `reason`. The service records the reason and suspension timestamp on the workspace.
 
-    workspace.setSuspended(true);
-    workspace.setSuspendedAt(LocalDateTime.now());
-    workspace.setSuspensionReason(dto.getReason());
-    workspaceRepository.save(workspace);
-    return convertToAdminDTO(workspace);
-}
-```
-
-Suspension is the **tenant-wide equivalent** of banning a user — instead of freezing one account, it freezes an entire workspace and everything inside it. As traced through every other module's documentation in this set, `workspace.getSuspended()` is checked before nearly every write operation in `channel`, `message` (indirectly, via channel), `project`, `issue`, and `sprint` — a suspended workspace becomes fully **read-only** for all of its members, including its own owner, who cannot lift the suspension themselves (only an admin can, via `liftSuspension()`).
+Suspension is the **tenant-wide equivalent** of banning a user — instead of freezing one account, it freezes an entire workspace and everything inside it. A suspended workspace becomes read-only for its members, including its owner, who cannot lift the suspension themselves (only an admin can, via `unsuspendWorkspace()`).
 
 `dto.getReason()` is stored (`suspensionReason`) so the frontend can surface *why* a workspace was frozen to its confused members (e.g. "Suspended for Terms of Service violation") rather than leaving them staring at an opaque permission error.
 
-`liftSuspension()` clears all three fields (`suspended = false`, `suspendedAt = null`, `suspensionReason = null`), fully restoring normal operation.
+`unsuspendWorkspace()` is exposed as `PUT /api/admin/workspaces/{workspaceId}/unsuspend`; it clears all three fields (`suspended = false`, `suspendedAt = null`, `suspensionReason = null`), fully restoring normal operation.
 
 ---
 
-## 6. Platform Statistics — `getPlatformStats()`
+## 6. Statistics
 
 ```java
-public PlatformStatsDTO getPlatformStats(String adminEmail) {
-    verifyAdminRole(adminEmail);
-
-    long totalUsers = userRepository.count();
-    long activeUsers = userRepository.countByStatusAndDeletedAtIsNull(UserStatus.ACTIVE);
-    long bannedUsers = userRepository.countByStatus(UserStatus.BANNED);
-    long totalWorkspaces = workspaceRepository.count();
-    long suspendedWorkspaces = workspaceRepository.countBySuspended(true);
-    long totalChannels = channelRepository.count();
-    long totalMessages = messageRepository.count();
-    long totalProjects = projectRepository.count();
-    long totalIssues = issueRepository.count();
-
-    long newUsersThisWeek = userRepository.countByCreatedAtAfter(LocalDateTime.now().minusDays(7));
-    long newUsersThisMonth = userRepository.countByCreatedAtAfter(LocalDateTime.now().minusDays(30));
-
-    return PlatformStatsDTO.builder()
-            .totalUsers(totalUsers).activeUsers(activeUsers).bannedUsers(bannedUsers)
-            .totalWorkspaces(totalWorkspaces).suspendedWorkspaces(suspendedWorkspaces)
-            .totalChannels(totalChannels).totalMessages(totalMessages)
-            .totalProjects(totalProjects).totalIssues(totalIssues)
-            .newUsersThisWeek(newUsersThisWeek).newUsersThisMonth(newUsersThisMonth)
-            .build();
+public AdminStatisticsDTO getUserStatistics(String currentUserEmail) {
+    verifyAdminRole(currentUserEmail);
+    // Counts include soft-deleted accounts; deleted accounts have INACTIVE status.
+    ...
 }
 ```
 
-This is a good, concrete illustration of **cross-module composition without cross-module coupling of business logic**: `AdminServiceImpl` directly injects and calls `count()`/`countBy...()` methods on repositories owned by five *other* modules (`user`, `workspace`, `channel`, `message`, `project`, `issue`), but it never calls into their *service* classes. It only reads simple aggregate counts — it never invokes any business rule, guard check, or side-effect belonging to those other modules. This keeps the dependency shape shallow and one-directional: `admin` depends on other modules' repositories (fine — repositories are pure data access with no embedded business rules to accidentally duplicate or bypass), but no other module ever depends on `admin`.
+`AdminStatisticsDTO` contains user totals, status and role counts, registration counts, and recent-login counts. Total, status, and role counts include soft-deleted accounts; deletion sets status to `INACTIVE`, so those accounts contribute to `totalUsers` and `inactiveUsers`. Recent registration and login counts exclude soft-deleted accounts.
 
-**`countByCreatedAtAfter(...)` powers simple growth metrics** ("how many new users this week/month") — this is exactly the kind of lightweight, derived reporting query that's appropriate to compute on-demand for an admin dashboard, rather than something that needs its own dedicated analytics pipeline at CollabHub's scale.
-
-Recall from `01-AUTH-SERVICE.md` §6 that `login()` updates `lastLoginAt` on every successful login — while `getPlatformStats()` as currently implemented doesn't surface a "recently active users" metric using that field, the data is there and ready for such a metric to be added without any schema change.
+`getWorkspaceStatistics()` returns the workspace total, active member total, and average members per workspace. It does not report channel, message, project, or issue counts.
 
 ---
 
@@ -158,14 +132,17 @@ Recall from `01-AUTH-SERVICE.md` §6 that `login()` updates `lastLoginAt` on eve
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/admin/users` | List every user on the platform |
+| `GET` | `/api/admin/users` | List non-deleted users with pagination |
+| `GET` | `/api/admin/users/{id}` | View one non-deleted user's profile |
+| `GET` | `/api/admin/users/search` | Search non-deleted users by query, status, or role |
 | `PUT` | `/api/admin/users/{id}/promote` | Promote an existing active user to administrator |
-| `PUT` | `/api/admin/users/{id}/ban` | Ban a user (cannot target another admin) |
+| `PUT` | `/api/admin/users/{id}/ban` | Ban a user (cannot target an administrator) |
 | `PUT` | `/api/admin/users/{id}/unban` | Restore a banned user to `ACTIVE` |
 | `GET` | `/api/admin/workspaces` | List every workspace on the platform |
+| `GET` | `/api/admin/workspaces/statistics` | Get workspace and member counts |
 | `PUT` | `/api/admin/workspaces/{id}/suspend` | Freeze a workspace platform-wide |
-| `PUT` | `/api/admin/workspaces/{id}/lift-suspension` | Restore a suspended workspace |
-| `GET` | `/api/admin/stats` | Aggregate platform statistics |
+| `PUT` | `/api/admin/workspaces/{workspaceId}/unsuspend` | Restore a suspended workspace |
+| `GET` | `/api/admin/statistics` | Get user statistics |
 
 Every one of these is protected identically: the controller extracts the caller's email via `SecurityUtil.getCurrentUserEmail()` exactly like every other controller in the app, and delegates to a service method that immediately calls `verifyAdminRole()` before doing anything else. There is no separate Spring Security URL-pattern rule (e.g. `.requestMatchers("/api/admin/**").hasRole("ADMIN")`) in `SecurityConfig` gating these paths — the enforcement is entirely inside the service layer, consistent with the codebase-wide philosophy (overview §5.4) of doing authorization in code rather than through Spring Security's declarative mechanisms. Anyone with a valid JWT can reach the controller method and the service method will begin executing, but `verifyAdminRole()` guarantees non-admins are rejected before any actual admin action takes effect.
 
@@ -180,8 +157,8 @@ sequenceDiagram
     participant AdminServiceImpl
     participant UserRepository
 
-    Admin->>AdminController: PUT /api/admin/users/17/ban {reason:"Spam"}
-    AdminController->>AdminServiceImpl: banUser(17, dto, adminEmail)
+    Admin->>AdminController: PUT /api/admin/users/17/ban
+    AdminController->>AdminServiceImpl: banUser(17, true, adminEmail)
     AdminServiceImpl->>UserRepository: findByEmail(adminEmail)
     AdminServiceImpl->>AdminServiceImpl: verify caller.role == ADMIN
     alt caller is not an admin
@@ -193,7 +170,7 @@ sequenceDiagram
             AdminServiceImpl-->>AdminController: throws UserAccessDeniedException ("Cannot ban another admin")
         else target is a regular user
             AdminServiceImpl->>UserRepository: save(status = BANNED)
-            AdminServiceImpl-->>AdminController: AdminUserResponseDTO
+            AdminServiceImpl-->>AdminController: UserProfileDTO
             AdminController-->>Admin: 200 OK
             Note over UserRepository: On the banned user's NEXT request to ANY endpoint,<br/>that module's guard block re-reads status=BANNED from the DB and rejects with 403
         end

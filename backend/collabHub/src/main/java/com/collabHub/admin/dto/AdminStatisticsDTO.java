@@ -13,12 +13,12 @@ import lombok.*;
 @Builder
 public class AdminStatisticsDTO {
 
-    private Long totalUsers;           // Total number of users (active + inactive)
-    private Long activeUsers;          // Number of ACTIVE users
-    private Long inactiveUsers;        // Number of INACTIVE users (soft deleted)
-    private Long bannedUsers;          // Number of BANNED users
-    private Long adminCount;           // Number of ADMIN users
-    private Long regularUserCount;     // Number of regular USER users
+    private Long totalUsers;           // All accounts, including soft-deleted accounts
+    private Long activeUsers;          // Number of ACTIVE accounts
+    private Long inactiveUsers;        // Number of INACTIVE accounts, including soft-deleted accounts
+    private Long bannedUsers;          // Number of BANNED accounts
+    private Long adminCount;           // Number of ADMIN accounts
+    private Long regularUserCount;     // Number of regular USER accounts
     private Long newUsersThisMonth;    // Users registered this month
     private Long newUsersThisWeek;     // Users registered this week
     private Long usersActiveThisWeek;  // Users who logged in this week
