@@ -21,4 +21,6 @@ public interface ChannelRepository extends JpaRepository<Channel, Long> {
     List<Channel> findByMemberAndWorkspace(@Param("userId") Long userId, @Param("workspaceId") Long workspaceId);
 
     boolean existsByNameAndWorkspace(String name, Workspace workspace);
+
+    boolean existsByIdAndMembers_Id(Long channelId, Long userId);
 }

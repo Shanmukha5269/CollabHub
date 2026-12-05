@@ -13,7 +13,7 @@
 </head>
 <body>
   <h1>WebSocket STOMP Test</h1>
-  <p>Use this page to connect to the app's WebSocket endpoint and subscribe to <code>/topic/messages</code>.</p>
+  <p>Connect with a JWT and subscribe to a channel-specific message topic.</p>
 
   <hr />
   <h2>Step 1: Login (to get JWT token)</h2>
@@ -41,7 +41,7 @@
   <button id="subscribeButton" disabled>Subscribe</button>
 
   <label>Destination to subscribe</label>
-  <input id="destination" value="/topic/messages" />
+  <input id="destination" value="/topic/channels/1/messages" />
 
   <hr />
   <h2>Step 3: Send HTTP Message</h2>
@@ -151,12 +151,17 @@
     document.getElementById('connectButton').addEventListener('click', () => {
       const url = endpointEl.value.trim();
       if (!url) return;
+      const token = tokenEl.value.trim();
+      if (!token) {
+        appendLog('Login first or paste a JWT token before connecting.');
+        return;
+      }
 
       socket = new WebSocket(url);
       stompClient = Stomp.over(socket);
       stompClient.debug = (msg) => appendLog('[DEBUG] ' + msg);
 
-      stompClient.connect({}, (frame) => {
+      stompClient.connect({ Authorization: 'Bearer ' + token }, (frame) => {
         setStatus('Connected');
         appendLog('Connected: ' + frame);
         document.getElementById('disconnectButton').disabled = false;

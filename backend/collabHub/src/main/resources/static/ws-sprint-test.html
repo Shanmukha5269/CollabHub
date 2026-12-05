@@ -243,12 +243,17 @@
     document.getElementById('connectButton').addEventListener('click', () => {
       const url = endpointEl.value.trim();
       if (!url) return;
+      const token = tokenEl.value.trim();
+      if (!token) {
+        appendLog('Login first or paste a JWT token before connecting.');
+        return;
+      }
 
       socket = new WebSocket(url);
       stompClient = Stomp.over(socket);
       stompClient.debug = (msg) => appendLog('[DEBUG] ' + msg);
 
-      stompClient.connect({}, (frame) => {
+      stompClient.connect({ Authorization: 'Bearer ' + token }, (frame) => {
         setStatus('Connected');
         appendLog('Connected: ' + frame);
         document.getElementById('disconnectButton').disabled = false;
@@ -284,7 +289,7 @@
       }
 
       // Topic is per-project — /topic/projects/{projectId}
-      // This is different from messaging which uses /topic/messages globally.
+      // Messages use a channel-scoped topic: /topic/channels/{channelId}/messages.
       const topic = '/topic/projects/' + projectId;
 
       stompClient.subscribe(topic, (message) => {

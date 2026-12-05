@@ -113,13 +113,7 @@ public class MessageServiceImpl implements MessageService {
 
         MessageResponseDTO responseDTO = convertToResponseDTO(savedMessage);
 
-        // Broadcast realtime update — unchanged from original
-        try {
-            String json = objectMapper.writeValueAsString(responseDTO);
-            messagingTemplate.convertAndSend("/topic/messages", json);
-        } catch (Exception e) {
-            log.error("Failed to broadcast websocket message", e);
-        }
+        broadcastMessage(responseDTO);
 
         return responseDTO;
     }
@@ -222,12 +216,7 @@ public class MessageServiceImpl implements MessageService {
 
         MessageResponseDTO responseDTO = convertToResponseDTO(updatedMessage);
 
-        try {
-            String json = objectMapper.writeValueAsString(responseDTO);
-            messagingTemplate.convertAndSend("/topic/messages", json);
-        } catch (Exception e) {
-            log.error("Failed to broadcast websocket message", e);
-        }
+        broadcastMessage(responseDTO);
 
         return responseDTO;
     }
@@ -251,11 +240,16 @@ public class MessageServiceImpl implements MessageService {
             throw new UserAccessDeniedException("You can only delete your own messages");
         }
 
+        Long messageChannelId = message.getChannel().getId();
         messageRepository.delete(message);
         log.info("Message deleted successfully with ID: {}", messageId);
 
         try {
-            messagingTemplate.convertAndSend("/topic/messages", "Message deleted successfully");
+            String payload = objectMapper.writeValueAsString(java.util.Map.of(
+                    "event", "MESSAGE_DELETED",
+                    "channelId", messageChannelId,
+                    "messageId", messageId));
+            messagingTemplate.convertAndSend(messageTopic(messageChannelId), payload);
         } catch (Exception e) {
             log.error("Failed to broadcast websocket message", e);
         }
@@ -289,7 +283,9 @@ public class MessageServiceImpl implements MessageService {
         Message updatedMessage = messageRepository.save(message);
         log.info("Reaction added successfully to message: {}", messageId);
 
-        return convertToResponseDTO(updatedMessage);
+        MessageResponseDTO responseDTO = convertToResponseDTO(updatedMessage);
+        broadcastMessage(responseDTO);
+        return responseDTO;
     }
 
     @Override
@@ -323,7 +319,9 @@ public class MessageServiceImpl implements MessageService {
         Message updatedMessage = messageRepository.save(message);
         log.info("Reaction removed successfully from message: {}", messageId);
 
-        return convertToResponseDTO(updatedMessage);
+        MessageResponseDTO responseDTO = convertToResponseDTO(updatedMessage);
+        broadcastMessage(responseDTO);
+        return responseDTO;
     }
 
     private MessageResponseDTO convertToResponseDTO(Message message) {
@@ -381,5 +379,18 @@ public class MessageServiceImpl implements MessageService {
         if (workspace.getSuspended()) {
             throw new WorkspaceSuspendedException("Cannot modify messages in a suspended workspace");
         }
+    }
+
+    private void broadcastMessage(MessageResponseDTO responseDTO) {
+        try {
+            String payload = objectMapper.writeValueAsString(responseDTO);
+            messagingTemplate.convertAndSend(messageTopic(responseDTO.getChannelId()), payload);
+        } catch (Exception exception) {
+            log.error("Failed to broadcast message update for channel {}", responseDTO.getChannelId(), exception);
+        }
+    }
+
+    private String messageTopic(Long channelId) {
+        return "/topic/channels/" + channelId + "/messages";
     }
 }

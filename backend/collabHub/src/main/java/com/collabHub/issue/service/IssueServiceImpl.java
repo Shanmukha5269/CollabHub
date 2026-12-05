@@ -90,9 +90,8 @@ public class IssueServiceImpl implements IssueService {
         // Broadcast to all subscribers of this project's topic.
         //
         // Topic: /topic/projects/{projectId}
-        // This is the same pattern as MessageServiceImpl which broadcasts to /topic/messages.
-        // The difference is we scope it per-project so clients only receive
-        // updates for projects they are subscribed to — not every project's updates.
+        // MessageServiceImpl uses a separate channel-scoped topic. Project topics
+        // remain scoped to the project so subscribers only receive relevant updates.
         //
         // Payload includes an "event" field so the frontend knows
         // whether to add, update, or remove the issue from the board.
@@ -296,8 +295,6 @@ public class IssueServiceImpl implements IssueService {
      * of /topic/projects/{projectId}.
      *
      * WHY per-project topics instead of one global /topic/issues?
-     * MessageServiceImpl uses a single /topic/messages which means every client
-     * receives every message from every channel — wasteful.
      * Per-project topics mean a client only receives events for projects
      * they are viewing, which is more efficient and scalable.
      *
