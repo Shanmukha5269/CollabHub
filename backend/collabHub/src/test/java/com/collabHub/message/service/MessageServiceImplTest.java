@@ -4,8 +4,10 @@ import com.collabHub.channel.entity.Channel;
 import com.collabHub.channel.repository.ChannelRepository;
 import com.collabHub.common.exception.MessageNotFoundException;
 import com.collabHub.common.exception.UserAccessDeniedException;
+import com.collabHub.message.dto.CreateMessageDTO;
 import com.collabHub.message.entity.Message;
 import com.collabHub.message.entity.MessageReaction;
+import com.collabHub.message.event.MessageChangedEvent;
 import com.collabHub.message.repository.MessageReactionRepository;
 import com.collabHub.message.repository.MessageRepository;
 import com.collabHub.user.entity.Role;
@@ -19,12 +21,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.HashSet;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -54,6 +59,9 @@ class MessageServiceImplTest {
 
     @Mock
     private tools.jackson.databind.ObjectMapper objectMapper;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
     private MessageServiceImpl messageService;
@@ -126,5 +134,37 @@ class MessageServiceImplTest {
 
         assertThrows(MessageNotFoundException.class,
                 () -> messageService.getMessageById(99L, message.getId(), user.getEmail()));
+    }
+
+    @Test
+    void slackImportedMessageRequiresWorkspaceMembership() {
+        when(channelRepository.findById(3L)).thenReturn(Optional.of(message.getChannel()));
+        when(workspaceMemberRepository.findByWorkspaceIdAndUserIdAndRemovedAtIsNull(2L, user.getId()))
+                .thenReturn(Optional.empty());
+
+        assertThrows(UserAccessDeniedException.class,
+                () -> messageService.importSlackMessage(3L, "from Slack", user.getEmail()));
+
+        verify(messageRepository, never()).save(any(Message.class));
+    }
+
+    @Test
+    void normalMessageCreationPublishesAnIntegrationEventAfterPersistence() {
+        when(channelRepository.findById(3L)).thenReturn(Optional.of(message.getChannel()));
+        when(workspaceMemberRepository.findByWorkspaceIdAndUserIdAndRemovedAtIsNull(2L, user.getId()))
+                .thenReturn(Optional.of(com.collabHub.workspace.entity.WorkspaceMember.builder().build()));
+        when(messageRepository.save(any(Message.class))).thenAnswer(invocation -> {
+            Message saved = invocation.getArgument(0);
+            saved.setId(12L);
+            return saved;
+        });
+
+        messageService.sendMessage(3L, CreateMessageDTO.builder().content("new message").build(), user.getEmail());
+
+        ArgumentCaptor<Object> eventCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher).publishEvent(eventCaptor.capture());
+        MessageChangedEvent event = assertInstanceOf(MessageChangedEvent.class, eventCaptor.getValue());
+        assertEquals(12L, event.messageId());
+        assertEquals(MessageChangedEvent.Action.CREATE, event.action());
     }
 }

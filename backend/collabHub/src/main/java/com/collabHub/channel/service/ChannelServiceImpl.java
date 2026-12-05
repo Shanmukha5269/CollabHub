@@ -5,6 +5,8 @@ import com.collabHub.channel.dto.CreateChannelDTO;
 import com.collabHub.channel.dto.UpdateChannelDTO;
 import com.collabHub.channel.entity.Channel;
 import com.collabHub.channel.repository.ChannelRepository;
+import com.collabHub.integration.slack.repository.SlackChannelMappingRepository;
+import com.collabHub.integration.slack.repository.SlackMessageMappingRepository;
 import com.collabHub.common.exception.UserAccessDeniedException;
 import com.collabHub.common.exception.UserBannedException;
 import com.collabHub.common.exception.UserNotFoundException;
@@ -32,6 +34,8 @@ public class ChannelServiceImpl implements ChannelService {
     private final UserRepository userRepository;
     private final WorkspaceRepository workspaceRepository;
     private final WorkspaceMemberRepository workspaceMemberRepository;
+    private final SlackChannelMappingRepository slackChannelMappingRepository;
+    private final SlackMessageMappingRepository slackMessageMappingRepository;
 
     @Override
     @Transactional
@@ -306,6 +310,10 @@ public class ChannelServiceImpl implements ChannelService {
             throw new UserAccessDeniedException("Only the channel creator or workspace owner can delete the channel");
         }
 
+        slackChannelMappingRepository.findByChannelId(channelId).ifPresent(mapping -> {
+            slackMessageMappingRepository.deleteByInternalChannelId(channelId);
+            slackChannelMappingRepository.delete(mapping);
+        });
         channelRepository.delete(channel);
         log.info("Channel deleted successfully with ID: {}", channelId);
     }

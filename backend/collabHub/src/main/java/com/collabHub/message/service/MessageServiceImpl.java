@@ -9,7 +9,9 @@ import com.collabHub.message.entity.MessageReaction;
 import com.collabHub.channel.repository.ChannelRepository;
 import com.collabHub.message.repository.MessageRepository;
 import com.collabHub.message.repository.MessageReactionRepository;
+import com.collabHub.message.event.MessageChangedEvent;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.context.ApplicationEventPublisher;
 import com.collabHub.common.exception.*;
 import com.collabHub.user.entity.User;
 import com.collabHub.user.entity.UserStatus;
@@ -42,6 +44,7 @@ public class MessageServiceImpl implements MessageService {
     private final WorkspaceMemberRepository workspaceMemberRepository;
     private final SimpMessagingTemplate messagingTemplate;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public MessageResponseDTO sendMessage(Long channelId, CreateMessageDTO createMessageDTO, String senderEmail) {
@@ -113,6 +116,8 @@ public class MessageServiceImpl implements MessageService {
 
         MessageResponseDTO responseDTO = convertToResponseDTO(savedMessage);
 
+        eventPublisher.publishEvent(new MessageChangedEvent(
+                savedMessage.getId(), channel.getId(), MessageChangedEvent.Action.CREATE, savedMessage.getContent()));
         broadcastMessage(responseDTO);
 
         return responseDTO;
@@ -206,6 +211,9 @@ public class MessageServiceImpl implements MessageService {
             message.setMentions(mentionedMembers);
         }
 
+        boolean contentChanged = updateMessageDTO.getContent() != null
+                && !updateMessageDTO.getContent().isEmpty()
+                && !updateMessageDTO.getContent().equals(message.getContent());
         if (updateMessageDTO.getContent() != null && !updateMessageDTO.getContent().isEmpty()) {
             message.setContent(updateMessageDTO.getContent());
             message.setIsEdited(true);
@@ -216,6 +224,11 @@ public class MessageServiceImpl implements MessageService {
 
         MessageResponseDTO responseDTO = convertToResponseDTO(updatedMessage);
 
+        if (contentChanged) {
+            eventPublisher.publishEvent(new MessageChangedEvent(
+                    updatedMessage.getId(), updatedMessage.getChannel().getId(),
+                    MessageChangedEvent.Action.UPDATE, updatedMessage.getContent()));
+        }
         broadcastMessage(responseDTO);
 
         return responseDTO;
@@ -241,15 +254,82 @@ public class MessageServiceImpl implements MessageService {
         }
 
         Long messageChannelId = message.getChannel().getId();
+        eventPublisher.publishEvent(new MessageChangedEvent(
+                message.getId(), messageChannelId, MessageChangedEvent.Action.DELETE, null));
         messageRepository.delete(message);
         log.info("Message deleted successfully with ID: {}", messageId);
 
+        broadcastMessageDeleted(messageChannelId, messageId);
+    }
+
+    @Override
+    public MessageResponseDTO importSlackMessage(Long channelId, String content, String integrationUserEmail) {
+        User integrationUser = userRepository.findByEmail(integrationUserEmail)
+                .orElseThrow(() -> new UserNotFoundException("Slack integration user is not configured"));
+        requireActiveUser(integrationUser);
+
+        Channel channel = channelRepository.findById(channelId)
+                .orElseThrow(() -> new ChannelNotFoundException("Channel not found with ID: " + channelId));
+        requireChannelAccess(channel, integrationUser);
+        requireWorkspaceWritable(channel.getWorkspace());
+
+        Message message = Message.builder()
+                .content(content)
+                .channel(channel)
+                .sender(integrationUser)
+                .build();
+        Message savedMessage = messageRepository.save(message);
+        MessageResponseDTO responseDTO = convertToResponseDTO(savedMessage);
+        broadcastMessage(responseDTO);
+        return responseDTO;
+    }
+
+    @Override
+    @Transactional(noRollbackFor = MessageNotFoundException.class)
+    public MessageResponseDTO updateSlackMessage(
+            Long channelId, Long messageId, String content, String integrationUserEmail) {
+        User integrationUser = userRepository.findByEmail(integrationUserEmail)
+                .orElseThrow(() -> new UserNotFoundException("Slack integration user is not configured"));
+        requireActiveUser(integrationUser);
+
+        Message message = messageRepository.findById(messageId)
+                .orElseThrow(() -> new MessageNotFoundException("Message not found with ID: " + messageId));
+        requireMessageChannel(message, channelId);
+        requireChannelAccess(message.getChannel(), integrationUser);
+        requireWorkspaceWritable(message.getChannel().getWorkspace());
+
+        message.setContent(content);
+        message.setIsEdited(true);
+        Message savedMessage = messageRepository.save(message);
+        MessageResponseDTO responseDTO = convertToResponseDTO(savedMessage);
+        broadcastMessage(responseDTO);
+        return responseDTO;
+    }
+
+    @Override
+    @Transactional(noRollbackFor = MessageNotFoundException.class)
+    public void deleteSlackMessage(Long channelId, Long messageId, String integrationUserEmail) {
+        User integrationUser = userRepository.findByEmail(integrationUserEmail)
+                .orElseThrow(() -> new UserNotFoundException("Slack integration user is not configured"));
+        requireActiveUser(integrationUser);
+
+        Message message = messageRepository.findById(messageId)
+                .orElseThrow(() -> new MessageNotFoundException("Message not found with ID: " + messageId));
+        requireMessageChannel(message, channelId);
+        requireChannelAccess(message.getChannel(), integrationUser);
+        requireWorkspaceWritable(message.getChannel().getWorkspace());
+
+        messageRepository.delete(message);
+        broadcastMessageDeleted(channelId, messageId);
+    }
+
+    private void broadcastMessageDeleted(Long channelId, Long messageId) {
         try {
             String payload = objectMapper.writeValueAsString(java.util.Map.of(
                     "event", "MESSAGE_DELETED",
-                    "channelId", messageChannelId,
+                    "channelId", channelId,
                     "messageId", messageId));
-            messagingTemplate.convertAndSend(messageTopic(messageChannelId), payload);
+            messagingTemplate.convertAndSend(messageTopic(channelId), payload);
         } catch (Exception e) {
             log.error("Failed to broadcast websocket message", e);
         }

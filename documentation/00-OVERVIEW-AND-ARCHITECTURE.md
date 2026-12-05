@@ -448,5 +448,6 @@ Line-by-line reasoning:
 | `07-ISSUE-SERVICE.md` | Issues, filtering, real-time board events |
 | `08-SPRINT-AND-BOARD-SERVICE.md` | Sprint lifecycle state machine + Kanban board assembly |
 | `09-ADMIN-SERVICE.md` | Platform admin: user bans, workspace suspension, statistics |
+| `10-SLACK-INTEGRATION.md` | Slack channel mapping, credentials, webhooks, and message synchronization |
 
 Each of those files is self-contained but cross-references this overview for shared concepts (the guard block, DTO philosophy, exception handling, security). If a term feels unexplained in a per-service doc, it's almost certainly defined here.

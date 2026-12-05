@@ -43,4 +43,20 @@ public interface MessageService {
      * Remove a reaction from a message
      */
     MessageResponseDTO removeReaction(Long channelId, Long messageId, String emoji, String userEmail);
+
+    /**
+     * Imports a Slack message under the configured integration account without
+     * enqueueing another Slack synchronization event.
+     */
+    MessageResponseDTO importSlackMessage(Long channelId, String content, String integrationUserEmail);
+
+    /**
+     * Applies a Slack message edit to its linked CollabHub message.
+     */
+    MessageResponseDTO updateSlackMessage(Long channelId, Long messageId, String content, String integrationUserEmail);
+
+    /**
+     * Applies a Slack message deletion to its linked CollabHub message.
+     */
+    void deleteSlackMessage(Long channelId, Long messageId, String integrationUserEmail);
 }
