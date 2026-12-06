@@ -156,6 +156,20 @@ POST /api/projects/{PROJECT_ID}/sprints
 
 Save `id` as `SPRINT_ID`.
 
+List sprints:
+
+```http
+GET /api/projects/{PROJECT_ID}/sprints
+Authorization: Bearer <BOB_ACCESS_TOKEN>
+```
+
+Get one sprint:
+
+```http
+GET /api/projects/{PROJECT_ID}/sprints/{SPRINT_ID}
+Authorization: Bearer <BOB_ACCESS_TOKEN>
+```
+
 Update:
 
 ```http
@@ -200,3 +214,12 @@ Remove issue:
 ```http
 DELETE /api/projects/{PROJECT_ID}/sprints/{SPRINT_ID}/issues/{ISSUE_ID}
 ```
+
+Delete a sprint:
+
+```http
+DELETE /api/projects/{PROJECT_ID}/sprints/{SPRINT_ID}
+Authorization: Bearer <BOB_ACCESS_TOKEN>
+```
+
+Deleting a completed sprint or changing it is restricted according to service rules. Delete a sprint only after removing linked planning/backlog relationships when testing the sprint lifecycle.

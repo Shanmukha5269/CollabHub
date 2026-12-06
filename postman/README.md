@@ -9,6 +9,9 @@ This directory contains executable, empty-database implementation instructions f
 - [Integrated Slack + Jira workflow](./05-INTEGRATED-WORKFLOW.md)
 - [Master API inventory](./06-MASTER-API-INVENTORY.md)
 - [Negative tests and WebSocket](./07-NEGATIVE-TESTS-WEBSOCKET.md)
+- [Workspace and profile lifecycle](./08-WORKSPACE-USER-LIFECYCLE.md)
+- [Platform administration workflow](./09-ADMIN-WORKFLOW.md)
+- [Slack and Jira mapping workflow](./10-INTEGRATION-MAPPINGS-WEBHOOKS.md)
 
 Use `http://localhost:${PORT}`. For protected requests:
 

@@ -42,6 +42,43 @@ GET /api/workspaces/{WORKSPACE_ID}/members
 
 Negative test: Bob adds Carol while Bob is ordinary MEMBER; expect 403.
 
+## Transfer workspace ownership
+
+This endpoint is available only to the current workspace owner. It is not an ordinary owner-or-ADMIN bypass.
+
+As Alice:
+
+```http
+PUT /api/workspaces/{WORKSPACE_ID}/transfer-ownership
+Authorization: Bearer <ALICE_ACCESS_TOKEN>
+Content-Type: application/json
+```
+
+```json
+{
+  "newOwnerUserId": 2
+}
+```
+
+Expected:
+- Bob becomes workspace `OWNER`.
+- Alice becomes workspace `MEMBER`.
+- Alice no longer has owner-only add/remove/transfer permissions.
+
+Verify:
+
+```http
+GET /api/workspaces/{WORKSPACE_ID}/members
+Authorization: Bearer <BOB_ACCESS_TOKEN>
+```
+
+Negative tests:
+- Bob's former self calls transfer ownership before Alice has transferred back: 403.
+- Alice transfers ownership to herself: 400.
+- Alice transfers ownership to an inactive user or a nonmember: 404/403/400 according to the service guard.
+
+For the rest of this Slack example, continue using Alice or Bob according to the stated owner/creator rule.
+
 ## Create channels
 
 Public channel as Bob:

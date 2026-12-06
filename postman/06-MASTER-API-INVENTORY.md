@@ -25,7 +25,7 @@
 | `POST /api/workspaces/{workspaceId}/members` | Owner or ADMIN | userId, role=MEMBER | 201 member |
 | `GET /api/workspaces/{workspaceId}/members` | Workspace member | none | member list |
 | `GET /api/workspaces/{workspaceId}/members/{userId}` | Workspace member | none | member |
-| `PUT /api/workspaces/{workspaceId}/transfer-ownership` | Owner or ADMIN | newOwnerUserId | updated owner/member |
+| `PUT /api/workspaces/{workspaceId}/transfer-ownership` | Current workspace owner only | newOwnerUserId | updated owner/member |
 | `DELETE /api/workspaces/{workspaceId}/members/{userId}` | Owner or ADMIN | none | 204 |
 
 ## Channels

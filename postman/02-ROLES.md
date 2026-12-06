@@ -22,11 +22,12 @@ These are independent of global roles.
 
 1. Create a workspace to become workspace OWNER.
 2. Add Bob and Carol as MEMBER.
-3. Create channels and private-channel membership.
-4. Create projects/issues/sprints.
-5. Send/edit/delete owned messages.
-6. React to channel messages.
-7. Update issue status/details.
+3. Optionally transfer workspace ownership to another active member.
+4. Create channels and private-channel membership.
+5. Create projects/issues/sprints.
+6. Send/edit/delete owned messages.
+7. React to channel messages.
+8. Update issue status/details.
 
 Bob and Carol as workspace MEMBER can create channels, projects, issues, and sprints, but cannot manage workspace membership or resources that are restricted by creator/owner rules.
 
