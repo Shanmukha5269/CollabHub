@@ -19,6 +19,20 @@ Workspace  (the "company" / "team" — the tenant boundary)
  └── Project         → Issue ⇄ Sprint  → Board  (Jira side)
 ```
 
+### Slack-style and Jira-style are experiences inside one application
+
+A future UI may present Slack-style channels and Jira-style projects/boards as separate navigation areas or feature views, but it should not treat them as two independent applications. Both areas use the same registered accounts, JWT session, workspaces, workspace membership, and role model:
+
+- One login and one user identity.
+- One workspace contains both channels and projects.
+- Workspace membership controls access to both Slack-style and Jira-style resources.
+- Slack channel events and Jira project issue events use the same WebSocket broker and belong to the same account/workspace session.
+- The external Slack and Jira integrations are optional mappings from internal channels/projects to real Slack/Jira resources.
+
+The distinguishing feature is the shared team workspace. The UI can let a user move from team communication to issue management without using separate accounts or switching workspaces. The implementation also has an optional `relatedIssueKey` field on messages, but that field only stores key-shaped text and does not currently create or maintain a database link to an issue.
+
+There is no automatic Slack-to-Jira data flow. Slack integration and Jira integration are separate external bridges. Slack message synchronization does not create or update Jira issues, and Jira issue synchronization does not post or modify Slack messages. If the UI only offers mutually separate “Slack mode” and “Jira mode” with no shared workspace or resources, it would effectively be two applications rather than this unified backend design.
+
 ---
 
 ## 2. Technology Stack

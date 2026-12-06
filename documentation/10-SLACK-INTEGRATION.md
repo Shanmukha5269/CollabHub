@@ -1,5 +1,17 @@
 # 10 — Slack Integration
 
+## What this integration means
+
+This integration means that a CollabHub channel can synchronize with a real external Slack channel. It does **not** mean that Slack is integrated directly with Jira or that Slack messages create Jira issues.
+
+The boundary is:
+
+- CollabHub channel/message data is the internal source of collaboration.
+- Slack is an optional external mirror/import target for mapped channels.
+- Slack synchronization and Jira synchronization operate independently.
+- A Slack message, edit, or deletion only affects the mapped CollabHub channel and the linked Slack message.
+- A Jira issue or status change does not send a Slack message automatically.
+
 The Slack integration synchronizes messages between explicitly mapped CollabHub channels and Slack channels. Credentials are supplied through environment variables; no vendor SDK or user-provided tokens are stored in the database.
 
 ## Configuration

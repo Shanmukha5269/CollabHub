@@ -1,5 +1,17 @@
 # 11 — Jira Integration
 
+## What this integration means
+
+This integration means that a CollabHub project can synchronize with a real external Jira project. It does **not** mean that Jira is integrated directly with Slack or that Jira issues automatically become Slack channel messages.
+
+The boundary is:
+
+- CollabHub project/issue data is the internal source of project management.
+- Jira is an optional external mirror/import target for mapped projects.
+- Jira synchronization and Slack synchronization operate independently.
+- A Jira issue, edit, or status change only affects the mapped CollabHub project and the linked Jira issue.
+- A Slack message or channel event does not create or update a Jira issue automatically.
+
 The Jira Cloud integration synchronizes issues between explicitly mapped CollabHub projects and Jira projects. Jira API credentials and webhook secrets are configured through the backend environment; user tokens are not stored in the database.
 
 ## Configuration

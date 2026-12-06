@@ -2,6 +2,8 @@
 
 The application is **not directly integrated Slack-to-Jira**. Slack and Jira are separate external integrations around the same CollabHub data.
 
+If the UI later presents Slack-style chat and Jira-style project tracking as separate areas, they should still use the same login, workspace, workspace membership, and WebSocket account. This keeps the product unified: users move between channels and projects inside one team workspace rather than operating two independent applications.
+
 - Slack sync is implemented between CollabHub channels/messages and mapped external Slack channels/messages.
 - Jira sync is implemented between CollabHub projects/issues and mapped external Jira projects/issues.
 - Slack and Jira are not automatically linked to each other.
